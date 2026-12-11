@@ -9,6 +9,9 @@ Older releases (1.0.0 through 4.2.1) are archived in [docs/changelog/CHANGELOG-1
 
 ## [Unreleased]
 
+### Added
+- The IVR schema now supports per-tenant extension numbers and retains each existing menu name for the routing upgrade. Run `tpbx migrate` to add the schema. Existing menus and options continue to use their current routing.
+
 ### Changed
 - **Bounded System Journal and FreeSWITCH File Rollover**: TallPBX now installs `/etc/systemd/journald.conf.d/tallpbx.conf` to cap the system journal at 1 GB and 30 days, with journal files rotating at 100 MB and no more than 10 files. FreeSWITCH's internal `freeswitch.log` rollover is reduced from 1 GB × 32 files to 250 MB × 10 files, keeping the two largest log sources bounded without replacing package-provided `logrotate` policies. **Upgrade note**: existing servers can install the journald template and restart `systemd-journald`, then run `sudo bash scripts/resources/freeswitch.sh --configure-only`, `fs_cli -x 'reloadxml'`, and `fs_cli -x 'reload mod_logfile'` to apply the FreeSWITCH limits.
 - **Ten-Day Daily Laravel Application Logs**: New installations now log Laravel application activity to dated daily files (`storage/logs/laravel-YYYY-MM-DD.log`) and keep 10 days of history instead of writing one unbounded `laravel.log` through the stack/single channel. The installer, `.env.example`, configuration defaults, environment reference, and log-handling scripts all use this default. **Upgrade note**: installer re-runs preserve custom logging choices and migrate only the previous `LOG_CHANNEL=stack` / `LOG_STACK=single` default to `LOG_CHANNEL=daily` with `LOG_DAILY_DAYS=10`; run `tpbx optimize:clear` after an installer re-run or a manual `.env` change.

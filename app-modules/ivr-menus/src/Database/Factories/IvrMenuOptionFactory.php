@@ -26,10 +26,11 @@ class IvrMenuOptionFactory extends Factory
     {
         return [
             'ivr_menu_id' => IvrMenu::factory(),
-            'digit' => (string) fake()->randomDigit(),
-            'action' => fake()->randomElement(['transfer', 'playback', 'voicemail', 'menu', 'top', 'exit']),
-            'action_data' => fake()->optional()->word(),
-            'order' => fake()->numberBetween(0, 20),
+            'digit' => '1',
+            'action' => 'playback',
+            'action_data' => 'silence_stream://1000',
+            'order' => 0,
+            'return_to_menu' => false,
             'enabled' => true,
         ];
     }

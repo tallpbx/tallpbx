@@ -19,6 +19,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $digit
  * @property string $action
  * @property string|null $action_data
+ * @property string|null $description
+ * @property bool $return_to_menu
  * @property int $order
  * @property bool $enabled
  */
@@ -32,6 +34,8 @@ class IvrMenuOption extends Model
         'digit',
         'action',
         'action_data',
+        'description',
+        'return_to_menu',
         'order',
         'enabled',
     ];
@@ -43,6 +47,7 @@ class IvrMenuOption extends Model
     {
         return [
             'enabled' => 'boolean',
+            'return_to_menu' => 'boolean',
             'order' => 'integer',
         ];
     }

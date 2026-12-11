@@ -27,11 +27,14 @@ class IvrMenuFactory extends Factory
         return [
             'tenant_id' => Tenant::factory(),
             'name' => fake()->unique()->word().' IVR',
-            'greeting' => fake()->sentence(),
-            'timeout' => fake()->randomElement([5, 10, 15, 20, 30]),
-            'max_failures' => fake()->randomElement([3, 5, 10]),
-            'digit_length' => fake()->randomElement([0, 1, 2, 3, 4]),
-            'description' => fake()->optional()->sentence(),
+            'extension' => null,
+            'greeting' => 'silence_stream://1000',
+            'timeout' => 10,
+            'inter_digit_timeout' => 3,
+            'max_failures' => 3,
+            'max_timeouts' => 3,
+            'digit_length' => 0,
+            'direct_dial' => false,
             'enabled' => true,
         ];
     }

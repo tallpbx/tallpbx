@@ -24,10 +24,27 @@ use Modules\FileStores\Models\MediaAsset;
  * @property string $id
  * @property int $tenant_id
  * @property string $name
+ * @property string|null $extension
+ * @property string|null $legacy_name
  * @property string|null $greeting
+ * @property string|null $greet_short
+ * @property string|null $invalid_sound
+ * @property string|null $exit_sound
+ * @property array<string, string>|null $prompt_recordings
  * @property int $timeout
+ * @property int $inter_digit_timeout
  * @property int $max_failures
+ * @property int $max_timeouts
  * @property int $digit_length
+ * @property bool $direct_dial
+ * @property string|null $ringback
+ * @property string|null $cid_prefix
+ * @property string|null $exit_kind
+ * @property string|null $exit_data
+ * @property string|null $invalid_kind
+ * @property string|null $invalid_data
+ * @property string|null $timeout_kind
+ * @property string|null $timeout_data
  * @property string|null $description
  * @property bool $enabled
  * @property-read Collection<int, IvrMenuOption> $options
@@ -42,10 +59,26 @@ class IvrMenu extends Model
     protected $fillable = [
         'tenant_id',
         'name',
+        'extension',
         'greeting',
+        'greet_short',
+        'invalid_sound',
+        'exit_sound',
+        'prompt_recordings',
         'timeout',
+        'inter_digit_timeout',
         'max_failures',
+        'max_timeouts',
         'digit_length',
+        'direct_dial',
+        'ringback',
+        'cid_prefix',
+        'exit_kind',
+        'exit_data',
+        'invalid_kind',
+        'invalid_data',
+        'timeout_kind',
+        'timeout_data',
         'description',
         'enabled',
     ];
@@ -57,8 +90,12 @@ class IvrMenu extends Model
     {
         return [
             'enabled' => 'boolean',
+            'direct_dial' => 'boolean',
+            'prompt_recordings' => 'array',
             'timeout' => 'integer',
+            'inter_digit_timeout' => 'integer',
             'max_failures' => 'integer',
+            'max_timeouts' => 'integer',
             'digit_length' => 'integer',
         ];
     }

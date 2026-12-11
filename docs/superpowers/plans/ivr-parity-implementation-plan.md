@@ -57,11 +57,13 @@ Laravel 13, Livewire 4, Pest 4, MariaDB, FreeSWITCH 1.11, SIPp.
 
 `app-modules/ivr-menus/database/migrations/`, `app-modules/ivr-menus/src/Models/IvrMenu.php`, `app-modules/ivr-menus/src/Models/IvrMenuOption.php`, and their factories.
 
-- [ ] Add `IvrMenuModelTest.php` with a pre-upgrade fixture. Assert its name is copied to `legacy_name`, its extension remains nullable, and its greeting, enabled state, and options survive. Assert that different tenants may share extension `2600` and that the database rejects two menus with that extension in one tenant.
-- [ ] Run `./vendor/bin/pest app-modules/ivr-menus/tests/IvrMenuModelTest.php` and confirm the new checks fail before the migration.
-- [ ] Add the menu and option columns and defaults in the design, including the composite unique index on `tenant_id, extension`. Copy the old name to `legacy_name` for rows present during migration. Keep new rows' `legacy_name` null and keep it outside panel input. Add casts and deterministic factories. Keep the existing `mediaAsset()` relation and current XML callers working at this checkpoint.
-- [ ] Audit stored custom IVR option values and references in the target 5.x upgrade fixtures. Convert only known legacy actions with equivalent typed behavior and record any entries requiring explicit operator mapping before cutover. Preserve all original rows until they are mapped.
-- [ ] Re-run the model tests, existing greeting storage test, and IVR XML fixtures. Commit the additive schema.
+- [x] Add `IvrMenuModelTest.php` with a pre-upgrade fixture. Assert its name is copied to `legacy_name`, its extension remains nullable, and its greeting, enabled state, and options survive. Assert that different tenants may share extension `2600` and that the database rejects two menus with that extension in one tenant.
+- [x] Run `./vendor/bin/pest app-modules/ivr-menus/tests/IvrMenuModelTest.php` and confirm the new checks fail before the migration.
+- [x] Add the menu and option columns and defaults in the design, including the composite unique index on `tenant_id, extension`. Copy the old name to `legacy_name` for rows present during migration. Keep new rows' `legacy_name` null and keep it outside panel input. Add casts and deterministic factories. Keep the existing `mediaAsset()` relation and current XML callers working at this checkpoint.
+- [x] Audit stored custom IVR option values and references in the target 5.x upgrade fixtures. Convert only known legacy actions with equivalent typed behavior and record any entries requiring explicit operator mapping before cutover. Preserve all original rows until they are mapped.
+- [x] Re-run the model tests, existing greeting storage test, and IVR XML fixtures. Commit the additive schema.
+
+The development database had zero stored IVR options. The load-test seeder creates an announcement with no options. The XML fixtures exercise raw transfer and file playback. Before cutover, resolve a transfer's number and context to a verified typed destination and map raw playback paths to a tenant recording, managed upload, or approved host sound. Keep the original option if its destination needs operator review. The schema migration preserves the legacy option values.
 
 ### Task 2 — Save options and prompt sources with recoverable media handling
 
