@@ -5,10 +5,16 @@ declare(strict_types=1);
 namespace Modules\IvrMenus\Services;
 
 use App\Contracts\ContextWideDialplanXmlContributor;
+use App\Models\Tenant;
+use App\Support\TenantMutationGuard;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Modules\FileStores\Services\MediaStorageServiceInterface;
 use Modules\IvrMenus\Models\IvrMenu;
+use Throwable;
 
 /**
  * Service implementing IVR menu CRUD operations with
@@ -17,51 +23,54 @@ use Modules\IvrMenus\Models\IvrMenu;
  */
 class IvrMenuService implements ContextWideDialplanXmlContributor, IvrMenuServiceInterface
 {
-    /** Create the IVR service with managed-media path resolution. */
-    public function __construct(private readonly MediaStorageServiceInterface $mediaStorage) {}
+    public const int DialplanPriority = 70;
+
+    public function __construct(
+        private readonly MediaStorageServiceInterface $mediaStorage,
+        private readonly IvrPromptService $prompts,
+        private readonly IvrMenuNumberValidator $numbers,
+    ) {}
 
     /**
      * Feature-level routing — IVR menus run after emergency/blocks/DID matching.
      */
     public function getDialplanPriority(): int
     {
-        return 70;
+        return self::DialplanPriority;
     }
 
     /**
      * Create a new IVR menu, rejecting duplicate names within the tenant.
      */
-    public function create(array $data): IvrMenu
+    public function create(array $data, array $options = [], array $promptUploads = []): IvrMenu
     {
-        $this->validateUniqueName($data['tenant_id'], $data['name'] ?? '', null);
-
-        return IvrMenu::create($data);
+        return $this->write(new IvrMenu, $data, $options, $promptUploads);
     }
 
     /**
      * Update an existing IVR menu and return the fresh copy.
      */
-    public function update(IvrMenu $menu, array $data): IvrMenu
+    public function update(IvrMenu $menu, array $data, ?array $options = null, array $promptUploads = []): IvrMenu
     {
-        if (isset($data['name']) && $data['name'] !== $menu->name) {
-            $this->validateUniqueName($data['tenant_id'] ?? $menu->tenant_id, $data['name'], $menu->id);
-        }
-
-        $menu->update($data);
-
-        return $menu->fresh();
+        return $this->write($menu, $data, $options, $promptUploads);
     }
 
     /**
-     * Delete an IVR menu, removing its managed greeting first.
+     * Delete an IVR menu and retire its private media for delayed cleanup.
      */
     public function delete(IvrMenu $menu): void
     {
-        if ($menu->mediaAsset !== null) {
-            $this->mediaStorage->requestDeletion($menu->mediaAsset->id);
-        }
+        DB::transaction(function () use ($menu): void {
+            $current = $this->lockMenu($menu);
+            TenantMutationGuard::assertCanMutate($current);
+            $this->prompts->retireForMenu($current);
 
-        $menu->delete();
+            foreach ($current->options as $option) {
+                $option->delete();
+            }
+
+            $current->delete();
+        });
     }
 
     /**
@@ -75,22 +84,111 @@ class IvrMenuService implements ContextWideDialplanXmlContributor, IvrMenuServic
     }
 
     /**
-     * Validate that the menu name is unique within the given tenant.
+     * Stage uploads, then save all database changes together.
      *
-     * @throws ValidationException
+     * @param  array<string, mixed>  $data
+     * @param  list<array<string, mixed>>|null  $options
+     * @param  array<string, array{source_path: string, original_filename: string, mime_type: string}>  $uploads
      */
-    private function validateUniqueName(int $tenantId, string $name, ?string $excludeId): void
+    private function write(IvrMenu $menu, array $data, ?array $options, array $uploads): IvrMenu
     {
-        $query = IvrMenu::withoutGlobalScope('tenant')->where('tenant_id', $tenantId)->where('name', $name);
+        $tenantId = (int) ($data['tenant_id'] ?? $menu->tenant_id);
+        $replaceRecordings = array_key_exists('prompt_recordings', $data);
+        $recordings = $data['prompt_recordings'] ?? null;
+        unset($data['prompt_recordings']);
 
-        if ($excludeId !== null) {
-            $query->where('id', '!=', $excludeId);
+        Validator::make(['options' => $options, 'prompt_recordings' => $recordings, 'extension' => $data['extension'] ?? null], [
+            'options' => ['nullable', 'array', 'list'],
+            'options.*.digit' => ['required', 'string', 'regex:/\A[0-9*#]{1,10}\z/', 'distinct:strict'],
+            'options.*.action' => ['required', 'string', 'max:255'],
+            'options.*.action_data' => ['nullable', 'string', 'max:255'],
+            'options.*.description' => ['nullable', 'string'],
+            'options.*.return_to_menu' => ['boolean'],
+            'options.*.order' => ['integer', 'min:0'],
+            'options.*.enabled' => ['boolean'],
+            'prompt_recordings' => ['nullable', 'array'],
+            'prompt_recordings.*' => ['required', 'string', 'uuid'],
+            'extension' => ['nullable', 'string', 'regex:/\A[0-9]{1,20}\z/'],
+        ])->validate();
+
+        if ($menu->exists) {
+            TenantMutationGuard::assertCanMutate($menu);
+        }
+        TenantMutationGuard::assertCanMutate(new IvrMenu(['tenant_id' => $tenantId]));
+        $pending = $this->prompts->stage($tenantId, $uploads);
+
+        try {
+            return DB::transaction(function () use ($menu, $tenantId, $data, $options, $pending, $recordings, $replaceRecordings): IvrMenu {
+                // Serialize reservations made by IVR writers, including aliases.
+                Tenant::query()->whereKey([$tenantId, $menu->tenant_id ?? $tenantId])->orderBy('id')->lockForUpdate()->get();
+
+                $current = $menu->exists ? $this->lockMenu($menu) : new IvrMenu;
+                if ($current->exists && $current->tenant_id !== $tenantId
+                    && ($current->prompt_recordings || $current->prompts()->withoutGlobalScope('tenant')->where('tenant_id', $current->tenant_id)->exists()
+                        || $current->mediaAsset()->where('tenant_id', $current->tenant_id)->exists())) {
+                    throw ValidationException::withMessages(['tenant_id' => 'Remove the existing prompt sources before moving this IVR menu to another tenant.']);
+                }
+
+                $current->fill([...$data, 'tenant_id' => $tenantId]);
+                $this->numbers->validate($current);
+
+                if (! $current->exists) {
+                    $current->save();
+                }
+
+                if ($options !== null) {
+                    $this->syncOptions($current, $options);
+                }
+
+                $this->prompts->applySources($current, $pending, $recordings, $replaceRecordings);
+                if ($menu->exists || $current->isDirty()) {
+                    $current->save();
+                }
+
+                return $current->refresh();
+            });
+        } catch (Throwable $error) {
+            $this->prompts->abandon($pending);
+
+            if ($error instanceof UniqueConstraintViolationException
+                && (str_contains($error->getMessage(), 'ivr_menus_tenant_id_extension_unique')
+                    || str_contains($error->getMessage(), 'ivr_menus.tenant_id, ivr_menus.extension'))) {
+                throw ValidationException::withMessages(['extension' => 'This extension is already assigned to another IVR menu in this tenant.']);
+            }
+
+            throw $error;
+        }
+    }
+
+    private function lockMenu(IvrMenu $menu): IvrMenu
+    {
+        return IvrMenu::withoutGlobalScope('tenant')->where('tenant_id', $menu->tenant_id)->lockForUpdate()->findOrFail($menu->id);
+    }
+
+    /** @param list<array<string, mixed>> $options */
+    private function syncOptions(IvrMenu $menu, array $options): void
+    {
+        $existing = $menu->options()->get()->keyBy('digit');
+
+        foreach ($options as $position => $row) {
+            $digit = $row['digit'];
+            $option = $existing->pull($digit) ?? $menu->options()->make(['digit' => $digit]);
+            $option->fill([
+                'action' => $row['action'],
+                'action_data' => $row['action_data'] ?? null,
+                'description' => $row['description'] ?? null,
+                'return_to_menu' => $row['return_to_menu'] ?? false,
+                'order' => $row['order'] ?? $position,
+                'enabled' => $row['enabled'] ?? true,
+            ]);
+
+            if (! $option->exists || $option->isDirty()) {
+                $option->save();
+            }
         }
 
-        if ($query->exists()) {
-            throw ValidationException::withMessages([
-                'name' => ['An IVR menu with this name already exists in this tenant.'],
-            ]);
+        foreach ($existing as $option) {
+            $option->delete();
         }
     }
 

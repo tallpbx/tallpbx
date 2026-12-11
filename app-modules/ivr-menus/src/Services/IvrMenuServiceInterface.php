@@ -16,15 +16,19 @@ interface IvrMenuServiceInterface
      * Create a new IVR menu with the given data.
      *
      * @param  array<string, mixed>  $data
+     * @param  list<array<string, mixed>>  $options
+     * @param  array<string, array{source_path: string, original_filename: string, mime_type: string}>  $promptUploads
      */
-    public function create(array $data): IvrMenu;
+    public function create(array $data, array $options = [], array $promptUploads = []): IvrMenu;
 
     /**
      * Update an existing IVR menu.
      *
      * @param  array<string, mixed>  $data
+     * @param  list<array<string, mixed>>|null  $options
+     * @param  array<string, array{source_path: string, original_filename: string, mime_type: string}>  $promptUploads
      */
-    public function update(IvrMenu $menu, array $data): IvrMenu;
+    public function update(IvrMenu $menu, array $data, ?array $options = null, array $promptUploads = []): IvrMenu;
 
     /**
      * Delete an IVR menu and its options.

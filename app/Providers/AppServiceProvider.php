@@ -104,6 +104,7 @@ use Modules\HotDesking\Models\HotDeskSession;
 use Modules\InboundRoutes\Models\InboundRoute;
 use Modules\IvrMenus\Models\IvrMenu;
 use Modules\IvrMenus\Models\IvrMenuOption;
+use Modules\IvrMenus\Models\IvrMenuPrompt;
 use Modules\MusicOnHold\Models\MusicOnHold;
 use Modules\NumberTranslations\Models\NumberTranslation;
 use Modules\OutboundRoutes\Models\OutboundRoute;
@@ -233,6 +234,7 @@ class AppServiceProvider extends ServiceProvider
             'music-on-hold' => MusicOnHold::class,
             'voicemail' => Voicemail::class,
             'ivr-menu' => IvrMenu::class,
+            'ivr-menu-prompt' => IvrMenuPrompt::class,
             'conference-center' => ConferenceCenter::class,
             // Notifiable actors receive database notifications through this map.
             'admin' => Admin::class,

@@ -17,5 +17,8 @@ enum MediaCategory: string
     case MusicOnHold = 'music-on-hold';
     case VoicemailGreeting = 'voicemail-greeting';
     case IvrGreeting = 'ivr-greeting';
+    case IvrShortGreeting = 'ivr-short-greeting';
+    case IvrInvalidPrompt = 'ivr-invalid-prompt';
+    case IvrExitPrompt = 'ivr-exit-prompt';
     case ConferenceGreeting = 'conference-greeting';
 }

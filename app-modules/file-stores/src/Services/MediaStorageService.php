@@ -15,6 +15,7 @@ use Modules\FileStores\Jobs\SyncMediaArchive;
 use Modules\FileStores\Models\FileStore;
 use Modules\FileStores\Models\MediaAsset;
 use RuntimeException;
+use Throwable;
 
 /**
  * Keeps TallPBX-managed media local first and records its archive lifecycle.
@@ -57,6 +58,73 @@ class MediaStorageService implements MediaStorageServiceInterface
             $mimeType,
             'runtime',
         );
+    }
+
+    /** Reserve the local object before copying so interrupted writes can be removed by the owner. */
+    public function stageLocal(Model $owner, MediaCategory $category, string $sourcePath, string $originalFilename, string $mimeType): MediaAsset
+    {
+        $source = realpath($sourcePath);
+        if ($source === false || ! is_file($source)) {
+            throw new RuntimeException('Media source file does not exist.');
+        }
+
+        $tenantId = $this->tenantId($owner);
+        $fileStore = $this->localMediaStore();
+        $audioExtension = match ($mimeType) {
+            'audio/wav', 'audio/wave', 'audio/x-wav', 'audio/vnd.wave' => 'wav',
+            'audio/mpeg', 'audio/mp3', 'audio/x-mp3' => 'mp3',
+            'audio/ogg', 'audio/x-ogg', 'application/ogg' => 'ogg',
+            default => null,
+        };
+        $filename = $this->generatedFilename($audioExtension === null ? $source : 'audio.'.$audioExtension);
+        $objectKey = sprintf('runtime/%s/%s/%s', $tenantId, $category->value, $filename);
+        $metadata = $this->fileMetadata($source);
+        $lockOwner = fn () => $owner->newQuery()->withoutGlobalScope('tenant')->whereKey($owner->getKey())
+            ->where('tenant_id', $tenantId)->lockForUpdate()->firstOrFail();
+
+        $asset = DB::transaction(function () use ($lockOwner, $owner, $tenantId, $fileStore, $category, $objectKey, $originalFilename, $mimeType, $metadata): MediaAsset {
+            $lockOwner();
+
+            return MediaAsset::withoutGlobalScope('tenant')->create([
+                'tenant_id' => $tenantId,
+                'owner_type' => $owner->getMorphClass(),
+                'owner_id' => (string) $owner->getKey(),
+                'file_store_id' => $fileStore->id,
+                'category' => $category,
+                'status' => MediaAssetStatus::Pending,
+                'object_key' => $objectKey,
+                'original_filename' => $originalFilename,
+                'mime_type' => $mimeType,
+                'byte_size' => $metadata['bytes'],
+                'sha256' => $metadata['sha256'],
+            ]);
+        });
+
+        if (DB::transactionLevel() > 0) {
+            // An enclosing rollback removes the reservation, so it must also remove its bytes.
+            DB::afterRollBack(function () use ($fileStore, $objectKey): void {
+                try {
+                    if ($this->fileStores->fileExists($fileStore, $objectKey)) {
+                        $this->fileStores->deleteFile($fileStore, $objectKey);
+                    }
+                } catch (Throwable $error) {
+                    report($error);
+                }
+            });
+        }
+
+        DB::transaction(function () use ($lockOwner, $fileStore, $objectKey, $source, $metadata): void {
+            $lockOwner();
+            $destination = $this->localDirectory($fileStore, dirname($objectKey)).DIRECTORY_SEPARATOR.basename($objectKey);
+
+            if (! copy($source, $destination)) {
+                throw new RuntimeException('Media source could not be copied to managed storage.');
+            }
+
+            $this->verifyStoredObject($fileStore, $objectKey, $metadata);
+        });
+
+        return $asset;
     }
 
     /**

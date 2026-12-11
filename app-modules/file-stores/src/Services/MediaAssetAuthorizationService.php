@@ -26,6 +26,9 @@ class MediaAssetAuthorizationService
         MediaCategory::MusicOnHold->value => 'music-on-hold.view',
         MediaCategory::VoicemailGreeting->value => 'voicemails.view',
         MediaCategory::IvrGreeting->value => 'ivr-menus.view',
+        MediaCategory::IvrShortGreeting->value => 'ivr-menus.view',
+        MediaCategory::IvrInvalidPrompt->value => 'ivr-menus.view',
+        MediaCategory::IvrExitPrompt->value => 'ivr-menus.view',
         MediaCategory::ConferenceGreeting->value => 'conference-centers.view',
     ];
 

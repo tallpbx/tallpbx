@@ -19,6 +19,11 @@ interface MediaStorageServiceInterface
     public function storeLocal(Model $owner, MediaCategory $category, string $sourcePath, string $originalFilename, string $mimeType): MediaAsset;
 
     /**
+     * Write media for a new immutable owner, leaving the asset pending until its feature attaches it.
+     */
+    public function stageLocal(Model $owner, MediaCategory $category, string $sourcePath, string $originalFilename, string $mimeType): MediaAsset;
+
+    /**
      * Register an existing FreeSWITCH file beneath the managed local root.
      */
     public function registerLocal(Model $owner, MediaCategory $category, string $absolutePath, string $originalFilename, string $mimeType): MediaAsset;

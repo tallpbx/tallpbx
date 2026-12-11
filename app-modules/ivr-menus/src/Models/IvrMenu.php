@@ -116,6 +116,12 @@ class IvrMenu extends Model
         return $this->hasMany(IvrMenuOption::class, 'ivr_menu_id');
     }
 
+    /** @return HasMany<IvrMenuPrompt, $this> */
+    public function prompts(): HasMany
+    {
+        return $this->hasMany(IvrMenuPrompt::class, 'ivr_menu_id');
+    }
+
     /** Return the managed local greeting asset. */
     public function mediaAsset(): MorphOne
     {

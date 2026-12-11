@@ -10,6 +10,8 @@ use App\Console\Commands\ModuleSyncCommand;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
+use Illuminate\Support\Facades\Schema;
+use Modules\IvrMenus\Services\IvrPromptService;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -56,6 +58,12 @@ Artisan::command('make:module {name} {--display-name=} {--description=} {--categ
 
 Schedule::command('media:reconcile --retry-failed --delete-orphans')
     ->daily()
+    ->withoutOverlapping();
+
+Schedule::call(fn () => app(IvrPromptService::class)->reconcile())
+    ->name('ivr-prompts:reconcile')
+    ->everyFiveMinutes()
+    ->when(fn (): bool => Schema::hasTable('ivr_menu_prompts'))
     ->withoutOverlapping();
 
 Schedule::command('broadcast:reconcile-outcomes')

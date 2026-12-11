@@ -37,7 +37,8 @@ class ReconcileMediaAssets extends Command
                 ->where('status', '!=', MediaAssetStatus::Missing)
                 ->orderBy('id')
                 ->each(function (MediaAsset $asset): void {
-                    if ($asset->owner === null) {
+                    // The scheduler has no active tenant, so check ownership using the asset's tenant.
+                    if (! $asset->owner()->withoutGlobalScope('tenant')->where('tenant_id', $asset->tenant_id)->exists()) {
                         DeleteMediaAsset::dispatch($asset->id);
                     }
                 });

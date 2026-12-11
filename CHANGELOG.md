@@ -10,6 +10,7 @@ Older releases (1.0.0 through 4.2.1) are archived in [docs/changelog/CHANGELOG-1
 ## [Unreleased]
 
 ### Added
+- IVR option and prompt saves now commit together. Replaced uploads stay available for the routing cache lifetime, and the scheduler retries abandoned or retired file cleanup. Shared recordings stay with their tenant when an IVR menu is deleted. Run `tpbx migrate` to add prompt revision storage.
 - The IVR schema now supports per-tenant extension numbers and retains each existing menu name for the routing upgrade. Run `tpbx migrate` to add the schema. Existing menus and options continue to use their current routing.
 
 ### Changed
