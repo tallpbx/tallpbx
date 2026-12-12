@@ -47,9 +47,30 @@ Laravel 13, Livewire 4, Pest 4, MariaDB, FreeSWITCH 1.11, SIPp.
 
 `app/Http/Controllers/Api/XmlHandlerController.php`, `app/Services/DialplanContext.php`, and the installed FreeSWITCH build.
 
-- [ ] In a disposable TallPBX lab, use a throwaway fixture served by the authenticated XML Handler to invoke native `ivr`. Capture `mod_xml_curl` requests during an internal IVR call and an inbound call, with credentials and call data redacted. Record the actual request method and field names for `Menu-Name`, caller context, and configuration name. FreeSWITCH attaches the menu name and channel data each time `ivr` executes. [FreeSWITCH 1.11 source](https://github.com/signalwire/freeswitch/blob/v1.11.0/src/mod/applications/mod_dptools/mod_dptools.c#L2156-L2189)
-- [ ] Confirm that both call paths can provide a tenant-scoped context. If the inbound call starts in a shared context, have the tenant-resolved inbound route transfer to the owning tenant's internal context before invoking the IVR. Confirm this in the capture. A request with missing, ambiguous, or conflicting ownership must produce an empty menu response.
-- [ ] Record the installed version, captured request shape, and evidence for a terminal transfer, a returning bridge, and an invalid or timeout fallback. Carry the request shape into the Task 4 tests. Use the tested FreeSWITCH build for the final live gate.
+- [x] Capture native `mod_xml_curl` requests from internal and inbound calls through the authenticated XML Handler.
+- [x] Confirm the tenant context on both call paths and check that the temporary fixture returns empty menus when it cannot establish ownership.
+- [x] Record the FreeSWITCH build, request shape, terminal transfer, bridge return, and timeout fallback.
+
+**Lab evidence, 2026-12-10**
+
+The disposable Debian 13 lab ran TallPBX at `3b74d357` with a temporary fixture after XML Handler authentication. FreeSWITCH was `1.11.5-release` from `4bd5e80854`. Internal probes used FreeSWITCH loopback channels with queued digits. SIPp 3.7.3 placed single inbound calls on the external SIP profile.
+
+Both paths sent a form-encoded `POST` with these fields:
+
+| Field | Observed value |
+| --- | --- |
+| `section` | `configuration` |
+| `tag_name` | `configuration` |
+| `key_name` | `name` |
+| `key_value` | `ivr.conf` |
+| `Menu-Name` | `ivr_task0_probe` |
+| `Caller-Context` | `tenant_<synthetic-id>_internal` after the inbound transfer, or `public` when the transfer was deliberately omitted |
+
+- Digit `1` transferred to the terminal destination on both paths. The inbound SIPp scenario observed an answer and a switch-initiated hangup, with one successful call and zero failed calls. A destination marker confirmed the transfer.
+- Digit `2` reached an answered bridge target, resumed after that leg hung up, and entered the source menu again. The return produced a new configuration request.
+- No input reached the configured timeout destination. A second inbound probe that stayed in `public` reached the menu lookup and received empty menus. Authenticated fixture requests with missing context or conflicting ownership also received empty menus.
+
+The controller was restored and the lab had zero active channels after cleanup. Task 4 should reproduce the observed POST fields, cover GET as a supported request shape, and verify production ownership with real tenant records. Use the same FreeSWITCH build for Task 7's live acceptance calls. [FreeSWITCH IVR request source](https://github.com/signalwire/freeswitch/blob/4bd5e80854/src/mod/applications/mod_dptools/mod_dptools.c#L2156-L2189)
 
 ### Task 1 — Add backward-compatible schema and menu identifiers
 
