@@ -133,7 +133,7 @@ it('scopes queues and agents to the tenant for a tenant user', function () {
         'extension_number' => '1000',
         'enabled' => true,
     ]);
-    Queue::factory()->create([
+    $queue = Queue::factory()->create([
         'tenant_id' => $tenant->id,
         'name' => 'support',
         'enabled' => true,
@@ -142,7 +142,7 @@ it('scopes queues and agents to the tenant for a tenant user', function () {
     $fs = Mockery::mock(FreeSwitchServiceInterface::class);
     $fs->shouldReceive('isConnected')->once()->andReturn(true);
     $fs->shouldReceive('api')->with('callcenter_config queue list')->once()->andReturn(
-        "name|strategy\nsupport|longest-idle-agent\nbilling|ring-all\n"
+        "name|strategy\n{$queue->runtimeName()}|longest-idle-agent\nbilling|ring-all\n"
     );
     $fs->shouldReceive('api')->with('callcenter_config agent list')->once()->andReturn(
         "agent|status|state|last_state_change\n1000@support|Available|Waiting|0\n5000@billing|Available|Waiting|0\n"
@@ -151,7 +151,8 @@ it('scopes queues and agents to the tenant for a tenant user', function () {
 
     Livewire::actingAs($user, 'web')
         ->test(CallCenterActiveList::class)
-        ->assertSet('queues', fn (array $queues): bool => count($queues) === 1 && $queues[0]['name'] === 'support')
+        ->assertSet('queues', fn (array $queues): bool => count($queues) === 1
+            && $queues[0]['name'] === $queue->runtimeName() && $queues[0]['display_name'] === 'support')
         ->assertSet('agents', fn (array $agents): bool => count($agents) === 1 && $agents[0]['agent'] === '1000@support');
 
     app(TenantManager::class)->setTenantId(null);

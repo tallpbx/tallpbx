@@ -154,7 +154,7 @@ it('resolves a voicemail destination through the full dialplan path', function (
 
 it('resolves a conference destination through the full dialplan path', function (): void {
     $tenant = destinationIntegrationTenant();
-    Bridge::factory()->create([
+    $bridge = Bridge::factory()->create([
         'tenant_id' => $tenant->id,
         'bridge_name' => 'support_conf',
         'pin_number' => '1234',
@@ -171,13 +171,13 @@ it('resolves a conference destination through the full dialplan path', function 
         ->assertOk()
         ->assertSee('conference_did', false)
         ->assertSee('application="conference"', false)
-        ->assertSee('data="support_conf@default+pin_1234"', false)
+        ->assertSee('data="bridge_'.$bridge->id.'@default+1234"', false)
         ->assertDontSee('NO_ROUTE_DESTINATION');
 });
 
 it('resolves a call center queue destination through the full dialplan path', function (): void {
     $tenant = destinationIntegrationTenant();
-    Queue::factory()->create([
+    $queue = Queue::factory()->create([
         'tenant_id' => $tenant->id,
         'name' => 'sales_queue',
         'enabled' => true,
@@ -193,7 +193,7 @@ it('resolves a call center queue destination through the full dialplan path', fu
         ->assertOk()
         ->assertSee('queue_did', false)
         ->assertSee('application="callcenter"', false)
-        ->assertSee('data="sales_queue"', false)
+        ->assertSee('data="queue_'.$queue->id.'@default"', false)
         ->assertDontSee('NO_ROUTE_DESTINATION');
 });
 

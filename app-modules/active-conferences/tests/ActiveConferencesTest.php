@@ -10,6 +10,7 @@ use App\Services\FreeSwitchServiceInterface;
 use App\Services\TenantManager;
 use Livewire\Livewire;
 use Modules\ActiveConferences\Livewire\ActiveConferencesList;
+use Modules\Bridges\Models\Bridge;
 use Modules\Extensions\Models\Extension;
 
 /**
@@ -29,6 +30,26 @@ function activeConferencesAdminWithPermission(string $permission): Admin
     return $admin;
 }
 
+/** Build the native mod_conference JSON shape for a room and its callers. */
+function activeConferenceSwitchRow(string $name, array $callers = [], bool $locked = false): array
+{
+    return [
+        'conference_name' => $name,
+        'member_count' => count($callers),
+        'running' => true,
+        'locked' => $locked,
+        'members' => array_map(
+            fn (int $index, string $caller): array => [
+                'type' => 'caller',
+                'id' => $index + 1,
+                'uuid' => '6ba7b810-9dad-11d1-80b4-00c04fd430c'.($index + 8),
+                'caller_id_number' => $caller,
+            ],
+            array_keys($callers), $callers,
+        ),
+    ];
+}
+
 beforeEach(function () {
     $this->admin = Admin::factory()->create(['enabled' => true]);
 });
@@ -46,7 +67,7 @@ it('shows disconnected message when FreeSWITCH ESL is not connected', function (
 it('shows active conferences when connected', function () {
     $mock = Mockery::mock(FreeSwitchServiceInterface::class);
     $mock->shouldReceive('isConnected')->once()->andReturn(true);
-    $mock->shouldReceive('api')->with('conference list')->once()->andReturn("Conference conf-1 (members: 3) running\nConference conf-2 (members: 1) locked");
+    $mock->shouldReceive('api')->with('conference json_list')->once()->andReturn(json_encode([activeConferenceSwitchRow('conf-1', ['1001', '1002', '1003']), activeConferenceSwitchRow('conf-2', ['2001'], locked: true)], JSON_THROW_ON_ERROR));
     $this->app->instance(FreeSwitchServiceInterface::class, $mock);
 
     Livewire::actingAs($this->admin, 'admin')
@@ -58,7 +79,7 @@ it('shows active conferences when connected', function () {
 it('shows empty state', function () {
     $mock = Mockery::mock(FreeSwitchServiceInterface::class);
     $mock->shouldReceive('isConnected')->once()->andReturn(true);
-    $mock->shouldReceive('api')->with('conference list')->once()->andReturn('');
+    $mock->shouldReceive('api')->with('conference json_list')->once()->andReturn('');
     $this->app->instance(FreeSwitchServiceInterface::class, $mock);
 
     Livewire::actingAs($this->admin, 'admin')
@@ -69,12 +90,9 @@ it('shows empty state', function () {
 it('parses conference members from the conference list output', function () {
     $fs = Mockery::mock(FreeSwitchServiceInterface::class);
     $fs->shouldReceive('isConnected')->once()->andReturn(true);
-    // FreeSWITCH member line format: member_id;uuid;caller_id;conf_name;flags...
-    $fs->shouldReceive('api')->with('conference list')->once()->andReturn(
-        "Conference 3000 (members: 2) running\n".
-        "1;6ba7b810-9dad-11d1-80b4-00c04fd430c8;1001;3000;listen;talk\n".
-        "2;6ba7b810-9dad-11d1-80b4-00c04fd430c9;1002;3000;listen;talk\n"
-    );
+    $room = activeConferenceSwitchRow('3000', ['1001', '1002']);
+    $room['members'][] = ['type' => 'recording_node', 'record_path' => '/private/path'];
+    $fs->shouldReceive('api')->with('conference json_list')->once()->andReturn(json_encode([$room], JSON_THROW_ON_ERROR));
     $this->app->instance(FreeSwitchServiceInterface::class, $fs);
 
     Livewire::actingAs($this->admin, 'admin')
@@ -87,8 +105,8 @@ it('mutes a conference member with the permission', function () {
 
     $fs = Mockery::mock(FreeSwitchServiceInterface::class);
     $fs->shouldReceive('isConnected')->times(3)->andReturn(true);
-    $fs->shouldReceive('api')->with('conference list')->twice()->andReturn(
-        "Conference 3000 (members: 1) running\n1;6ba7b810-9dad-11d1-80b4-00c04fd430c8;1001;3000;listen;talk\n"
+    $fs->shouldReceive('api')->with('conference json_list')->twice()->andReturn(
+        json_encode([activeConferenceSwitchRow('3000', ['1001'])], JSON_THROW_ON_ERROR)
     );
     $fs->shouldReceive('api')->with('conference 3000 mute 1 on')->once()->andReturn('+OK');
     $this->app->instance(FreeSwitchServiceInterface::class, $fs);
@@ -102,8 +120,8 @@ it('mutes a conference member with the permission', function () {
 it('denies kick without the permission', function () {
     $fs = Mockery::mock(FreeSwitchServiceInterface::class);
     $fs->shouldReceive('isConnected')->once()->andReturn(true);
-    $fs->shouldReceive('api')->with('conference list')->once()->andReturn(
-        "Conference 3000 (members: 1) running\n1;6ba7b810-9dad-11d1-80b4-00c04fd430c8;1001;3000;listen;talk\n"
+    $fs->shouldReceive('api')->with('conference json_list')->once()->andReturn(
+        json_encode([activeConferenceSwitchRow('3000', ['1001'])], JSON_THROW_ON_ERROR)
     );
     $fs->shouldNotReceive('api')->with('conference 3000 kick 1');
     $this->app->instance(FreeSwitchServiceInterface::class, $fs);
@@ -124,17 +142,21 @@ it('scopes conferences to the tenant for a tenant user', function () {
         'enabled' => true,
     ]);
 
+    $bridge = Bridge::factory()->create(['tenant_id' => $tenant->id, 'bridge_name' => 'Support', 'enabled' => true]);
+    $foreign = Bridge::factory()->create(['tenant_id' => Tenant::factory()->create()->id, 'bridge_name' => 'Support', 'enabled' => true]);
     $fs = Mockery::mock(FreeSwitchServiceInterface::class);
     $fs->shouldReceive('isConnected')->once()->andReturn(true);
-    $fs->shouldReceive('api')->with('conference list')->once()->andReturn(
-        "Conference 3000 (members: 1) running\n1;6ba7b810-9dad-11d1-80b4-00c04fd430c8;1001;3000;listen;talk\n".
-        "Conference 4000 (members: 1) running\n1;6ba7b810-9dad-11d1-80b4-00c04fd430c9;2001;4000;listen;talk\n"
-    );
+    $fs->shouldReceive('api')->with('conference json_list')->once()->andReturn(json_encode([
+        activeConferenceSwitchRow($bridge->runtimeName(), ['1001']),
+        activeConferenceSwitchRow($foreign->runtimeName(), ['1001']),
+    ], JSON_THROW_ON_ERROR));
     $this->app->instance(FreeSwitchServiceInterface::class, $fs);
 
     Livewire::actingAs($user, 'web')
         ->test(ActiveConferencesList::class)
-        ->assertSet('conferences', fn (array $confs): bool => count($confs) === 1 && $confs[0]['name'] === '3000');
+        ->assertSet('conferences', fn (array $confs): bool => count($confs) === 1
+            && $confs[0]['name'] === $bridge->runtimeName() && $confs[0]['display_name'] === 'Support')
+        ->assertSee('Support');
 
     app(TenantManager::class)->setTenantId(null);
 });

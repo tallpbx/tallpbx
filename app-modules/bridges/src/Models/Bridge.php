@@ -41,6 +41,24 @@ class Bridge extends Model
         'enabled',
     ];
 
+    /** Name used by FreeSWITCH to identify this room across calls. */
+    public function runtimeName(): string
+    {
+        return 'bridge_'.$this->id;
+    }
+
+    /** FreeSWITCH conference application argument for this bridge. */
+    public function conferenceArgument(): ?string
+    {
+        $pin = $this->pin_number;
+
+        if ($pin === null || $pin === '') {
+            return $this->runtimeName().'@default';
+        }
+
+        return preg_match('/\A[0-9]{1,20}\z/', $pin) ? $this->runtimeName().'@default+'.$pin : null;
+    }
+
     /**
      * Get the attributes that should be cast.
      *

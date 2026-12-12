@@ -54,8 +54,6 @@ class ConferenceService extends CrudService implements ContextWideDialplanXmlCon
 
         foreach ($conferences as $conf) {
             $safeName = htmlspecialchars($conf->name, ENT_XML1 | ENT_QUOTES, 'UTF-8');
-            $safeProfile = htmlspecialchars($conf->profile ?? 'default', ENT_XML1 | ENT_QUOTES, 'UTF-8');
-            $maxMembers = $conf->max_members > 0 ? $conf->max_members : 100;
 
             $xml .= "      <extension name=\"conference_{$safeName}\">\n";
             $xml .= "        <condition field=\"destination_number\" expression=\"^{$safeName}$\">\n";
@@ -66,15 +64,7 @@ class ConferenceService extends CrudService implements ContextWideDialplanXmlCon
             // Set conference flags
             $xml .= "          <action application=\"set\" data=\"conference_flags=wait-mod|moderator-notify\"/>\n";
 
-            $confData = "{$safeName}@{$safeProfile}+flags_{wait-mod|moderator-notify}";
-
-            if ($conf->pin !== null && $conf->pin !== '') {
-                $safePin = htmlspecialchars($conf->pin, ENT_XML1 | ENT_QUOTES, 'UTF-8');
-                $confData .= "+pin_{$safePin}";
-            }
-
-            $confData .= "+max-members_{$maxMembers}";
-            $safeConfData = htmlspecialchars($confData, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+            $safeConfData = htmlspecialchars($conf->conferenceArgument(), ENT_XML1 | ENT_QUOTES, 'UTF-8');
 
             $xml .= "          <action application=\"conference\" data=\"{$safeConfData}\"/>\n";
 

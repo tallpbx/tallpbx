@@ -6,9 +6,13 @@ namespace Tests\Feature\Pbx\Services;
 
 use App\Models\Tenant;
 use App\Services\DestinationResolver;
+use App\Services\Xml\SofiaConfigXmlBuilder;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use Modules\Bridges\Models\Bridge;
+use Modules\Bridges\Services\BridgeService;
+use Modules\CallCenters\Models\Queue;
+use Modules\CallCenters\Services\CallCenterService;
 use Modules\Destinations\Models\Destination;
 use Modules\Destinations\Services\DestinationServiceInterface;
 use Modules\Extensions\Models\Extension;
@@ -221,7 +225,7 @@ describe('destination resolver', function (): void {
     });
 
     it('resolves a conference bridge destination', function (): void {
-        Bridge::factory()->create([
+        $bridge = Bridge::factory()->create([
             'tenant_id' => $this->tenant->id,
             'bridge_name' => 'sales-conf',
             'enabled' => true,
@@ -230,7 +234,36 @@ describe('destination resolver', function (): void {
         $result = $this->resolver->resolve(DestinationResolver::KIND_CONFERENCE, 'sales-conf', $this->tenant->id);
 
         expect($result['application'])->toBe('conference');
-        expect($result['data'])->toContain('sales-conf@default');
+        expect($result['data'])->toStartWith('bridge_'.$bridge->id.'@default');
+    });
+
+    it('uses one stable tenant-owned identity for queue and conference routing', function (): void {
+        $config = app(SofiaConfigXmlBuilder::class);
+        $queues = app(CallCenterService::class);
+        $bridges = app(BridgeService::class);
+        $other = Tenant::factory()->create();
+        $resolvedQueues = [];
+        $resolvedBridges = [];
+
+        foreach ([$this->tenant, $other] as $tenant) {
+            $queue = Queue::factory()->create(['tenant_id' => $tenant->id, 'name' => 'Support', 'enabled' => true]);
+            $bridge = Bridge::factory()->create(['tenant_id' => $tenant->id, 'bridge_name' => 'Sales', 'destination_number' => '4200', 'pin_number' => '1234', 'enabled' => true]);
+            $queueName = $this->resolver->resolve(DestinationResolver::KIND_QUEUE, $queue->name, $tenant->id)['data'];
+            $bridgeData = $this->resolver->resolve(DestinationResolver::KIND_CONFERENCE, $bridge->bridge_name, $tenant->id)['data'];
+            $context = 'tenant_'.$tenant->id.'_internal';
+
+            expect($queueName)->toBe('queue_'.$queue->id.'@default')
+                ->and($queues->generateDialplanXml($tenant->id, $context, 'Support'))->toContain('application="callcenter" data="'.$queueName.'"')
+                ->and($bridges->generateDialplanXml($tenant->id, $context, '4200'))->toContain('application="conference" data="'.$bridgeData.'"');
+
+            $resolvedQueues[] = $queueName;
+            $resolvedBridges[] = $bridgeData;
+        }
+
+        $configXml = $config->buildConfigurationXml('name', 'callcenter.conf', includeAllTenantConfiguration: true);
+        expect($resolvedQueues[0])->not->toBe($resolvedQueues[1])
+            ->and($resolvedBridges[0])->not->toBe($resolvedBridges[1])
+            ->and($configXml)->toContain('<queue name="'.$resolvedQueues[0].'">', '<queue name="'.$resolvedQueues[1].'">');
     });
 
     it('rejects unknown destination kind', function (): void {

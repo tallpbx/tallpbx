@@ -6,6 +6,8 @@ namespace App\Services;
 
 use App\Models\TenantDomain;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Str;
+use Modules\Bridges\Models\Bridge;
 use Modules\CallCenters\Models\Queue;
 use Modules\Conferences\Models\Conference;
 use Modules\Extensions\Models\Extension;
@@ -16,8 +18,8 @@ use Modules\SipAccounts\Models\SipAccount;
  *
  * Channels are attributed by their dialplan context (tenant_{id}_internal
  * or tenant_{id}_public — the AGENTS.md primary discriminator). Lists whose
- * output carries no context (conferences, call-center queues/agents) use
- * inclusive number/name membership. Registrations are attributed through
+ * output carries no context uses managed runtime identities where available.
+ * Registrations are attributed through
  * SIP accounts, disambiguating ambiguous usernames by domain and failing
  * closed when a domain is shared. A null tenant id (admin) disables
  * filtering.
@@ -48,48 +50,56 @@ class TenantEslScoping
     }
 
     /**
-     * Keep conferences whose name is the tenant's or that contain a member
-     * extension of the tenant (inclusive on collisions). A null tenant id
-     * (admin) returns everything unchanged.
+     * Check UUID-named rooms by owner. Unmanaged rooms use the existing name
+     * and member matching rules.
      *
      * @param  array<int, array<string, mixed>>  $conferences
      * @return array<int, array<string, mixed>>
      */
     public function filterConferencesByTenant(array $conferences, ?int $tenantId): array
     {
-        if ($tenantId === null) {
-            return $conferences;
+        $labels = $this->runtimeLabels($conferences, 'bridge_', Bridge::class, 'bridge_name', $tenantId)
+            + $this->runtimeLabels($conferences, 'conference_', Conference::class, 'name', $tenantId);
+        $names = $tenantId === null ? [] : $this->conferenceNames($tenantId);
+        $extensions = $tenantId === null ? [] : $this->extensionNumbers($tenantId);
+
+        $visible = [];
+        foreach ($conferences as $conference) {
+            $name = $conference['name'];
+            if (isset($labels[$name])) {
+                $visible[] = $conference + ['display_name' => $labels[$name]];
+            } elseif ($tenantId === null || (
+                $this->runtimeId($name, 'bridge_') === null && $this->runtimeId($name, 'conference_') === null
+                && (in_array($name, $names, true)
+                    || array_any($conference['members_list'] ?? [], fn (array $member): bool => in_array($member['caller_id'], $extensions, true)))
+            )) {
+                $visible[] = $conference;
+            }
         }
 
-        $names = $this->conferenceNames($tenantId);
-        $extensions = $this->extensionNumbers($tenantId);
-
-        return array_values(array_filter(
-            $conferences,
-            fn (array $conference): bool => in_array($conference['name'], $names, true)
-                || array_any($conference['members_list'] ?? [], fn (array $member): bool => in_array($member['caller_id'], $extensions, true))
-        ));
+        return $visible;
     }
 
     /**
-     * Keep queues whose name belongs to the tenant (inclusive on collisions).
-     * A null tenant id (admin) returns everything unchanged.
+     * Keep managed queues owned by the tenant, or all queues for an admin.
      *
      * @param  array<int, array<string, mixed>>  $queues
      * @return array<int, array<string, mixed>>
      */
     public function filterQueuesByTenant(array $queues, ?int $tenantId): array
     {
-        if ($tenantId === null) {
-            return $queues;
+        $labels = $this->runtimeLabels($queues, 'queue_', Queue::class, 'name', $tenantId);
+        $visible = [];
+
+        foreach ($queues as $queue) {
+            if (isset($labels[$queue['name']])) {
+                $visible[] = $queue + ['display_name' => $labels[$queue['name']]];
+            } elseif ($tenantId === null) {
+                $visible[] = $queue;
+            }
         }
 
-        $names = $this->queueNames($tenantId);
-
-        return array_values(array_filter(
-            $queues,
-            fn (array $queue): bool => in_array($queue['name'], $names, true)
-        ));
+        return $visible;
     }
 
     /**
@@ -206,16 +216,39 @@ class TenantEslScoping
     }
 
     /**
-     * The enabled call-center queue names of a tenant.
+     * Resolve labels only for managed IDs actually present on the switch.
      *
-     * @return array<int, string>
+     * @param  array<int, array<string, mixed>>  $rows
+     * @param  class-string<Bridge|Conference|Queue>  $model
+     * @return array<string, string>
      */
-    private function queueNames(int $tenantId): array
+    private function runtimeLabels(array $rows, string $prefix, string $model, string $column, ?int $tenantId): array
     {
-        return Queue::withoutGlobalScope('tenant')
-            ->where('tenant_id', $tenantId)
-            ->where('enabled', true)
-            ->pluck('name')
+        $ids = array_filter(array_map(fn (array $row): ?string => $this->runtimeId($row['name'], $prefix), $rows));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        return $model::withoutGlobalScope('tenant')->whereKey(array_unique($ids))
+            ->when($tenantId !== null, fn ($query) => $query->where('tenant_id', $tenantId))
+            ->when($model === Queue::class && $tenantId !== null, fn ($query) => $query->where('enabled', true))
+            ->get()
+            ->mapWithKeys(fn (Bridge|Conference|Queue $record): array => [$record->runtimeName() => $record->getAttribute($column)])
             ->all();
+    }
+
+    private function runtimeId(string $name, string $prefix): ?string
+    {
+        if (! str_starts_with($name, $prefix)) {
+            return null;
+        }
+
+        $id = substr($name, strlen($prefix));
+        if ($prefix === 'queue_' && str_ends_with($id, '@default')) {
+            $id = substr($id, 0, -strlen('@default'));
+        }
+
+        return Str::isUuid($id) ? $id : null;
     }
 }

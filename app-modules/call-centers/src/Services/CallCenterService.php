@@ -74,6 +74,7 @@ class CallCenterService implements CallCenterServiceInterface, ContextWideDialpl
 
         foreach ($queues as $queue) {
             $safeName = htmlspecialchars($queue->name, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+            $safeQueue = htmlspecialchars($queue->runtimeName(), ENT_XML1 | ENT_QUOTES, 'UTF-8');
             $safeStrategy = htmlspecialchars($queue->strategy ?? 'longest-idle-agent', ENT_XML1 | ENT_QUOTES, 'UTF-8');
             $timeout = $queue->timeout > 0 ? $queue->timeout : 30;
             $moh = $queue->music_on_hold !== null
@@ -89,7 +90,7 @@ class CallCenterService implements CallCenterServiceInterface, ContextWideDialpl
 
             // Set callcenter strategy and MOH before entering the queue
             $xml .= "          <action application=\"set\" data=\"cc_export_vars=tenant_id\"/>\n";
-            $xml .= "          <action application=\"callcenter\" data=\"{$safeName}@default\"/>\n";
+            $xml .= "          <action application=\"callcenter\" data=\"{$safeQueue}\"/>\n";
 
             $xml .= "        </condition>\n";
             $xml .= "      </extension>\n";

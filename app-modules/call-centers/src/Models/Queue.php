@@ -22,6 +22,12 @@ class Queue extends Model
 
     protected $fillable = ['tenant_id', 'name', 'strategy', 'timeout', 'music_on_hold', 'enabled'];
 
+    /** Exact name registered with FreeSWITCH mod_callcenter. */
+    public function runtimeName(): string
+    {
+        return 'queue_'.$this->id.'@default';
+    }
+
     /**
      * Get the attributes that should be cast.
      */

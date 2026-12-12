@@ -1614,10 +1614,42 @@ it('serves conference.conf with tenant conference profiles', function () {
         ->toContain('pin" value="4321"');
 });
 
+it('looks up a managed conference by its runtime ID and preserves the selected profile and room settings', function () {
+    extract(createTenantWithDomain('room-a.example.test'));
+    $room = Conference::factory()->create([
+        'tenant_id' => $tenant->id,
+        'name' => 'boardroom',
+        'profile' => 'wideband',
+        'pin' => '1234',
+        'max_members' => 25,
+        'enabled' => true,
+    ]);
+    $foreignTenant = createTenantWithDomain('room-b.example.test');
+    Conference::factory()->create([
+        'tenant_id' => $foreignTenant['tenant']->id,
+        'name' => 'boardroom',
+        'profile' => 'wideband',
+        'pin' => '9999',
+        'enabled' => true,
+    ]);
+
+    $request = ['key_value' => 'conference.conf', 'conference_name' => 'conference_'.$room->id, 'profile_name' => 'wideband'];
+    parse_str(fsConfigurationQuery($request), $params);
+    $this->post('/api/v1/xml-handler', $params)
+        ->assertOk()
+        ->assertSee('<profile name="wideband">', false)
+        ->assertSee('<param name="max-members" value="25"/>', false)
+        ->assertSee('<param name="pin" value="1234"/>', false)
+        ->assertDontSee('9999', false);
+    $this->post('/api/v1/xml-handler', $params + ['domain' => $foreignTenant['domain']->domain])
+        ->assertOk()
+        ->assertDontSee('<profile name="wideband">', false);
+});
+
 it('serves callcenter.conf with tenant queue definitions', function () {
     extract(createTenantWithDomain('cc-config.example.com'));
 
-    Queue::factory()->create([
+    $queue = Queue::factory()->create([
         'tenant_id' => $tenant->id,
         'name' => 'support_queue',
         'strategy' => 'ring-all',
@@ -1636,7 +1668,7 @@ it('serves callcenter.conf with tenant queue definitions', function () {
     assertValidFreeswitchXml($xml);
 
     expect($xml)->toContain('callcenter.conf')
-        ->toContain('<queue name="support_queue@default">')
+        ->toContain('<queue name="queue_'.$queue->id.'@default">')
         ->toContain('strategy" value="ring-all"')
         ->toContain('moh-sound"')
         ->toContain('timeout" value="45"');

@@ -163,7 +163,7 @@ describe('pbx feature media xml validation', function (): void {
     it('serves music-on-hold queue configuration XML using local stream media', function (): void {
         [$tenant, $domain] = featureMediaTenantWithDomain('moh-validation.example.com');
 
-        Queue::factory()->create([
+        $queue = Queue::factory()->create([
             'tenant_id' => $tenant->id,
             'name' => 'support_queue',
             'strategy' => 'longest-idle-agent',
@@ -175,7 +175,7 @@ describe('pbx feature media xml validation', function (): void {
         featureMediaConfigurationXml('callcenter.conf', $domain->domain)
             ->assertOk()
             ->assertSee('<configuration name="callcenter.conf"', false)
-            ->assertSee('<queue name="support_queue@default">', false)
+            ->assertSee('<queue name="queue_'.$queue->id.'@default">', false)
             ->assertSee('name="moh-sound" value="local_stream://moh"', false)
             ->assertSee('name="timeout" value="45"', false);
     });

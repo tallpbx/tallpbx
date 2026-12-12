@@ -90,7 +90,7 @@ describe('Service Operations', function () {
     });
 
     it('generates dialplan xml for enabled queues', function () {
-        $this->service->createQueue([
+        $queue = $this->service->createQueue([
             'tenant_id' => $this->tenant->id,
             'name' => 'SupportQueue',
             'strategy' => 'ring-all',
@@ -103,7 +103,7 @@ describe('Service Operations', function () {
 
         expect($xml)->not->toBeNull()
             ->and($xml)->toContain('extension name="callcenter_SupportQueue"')
-            ->and($xml)->toContain('application="callcenter" data="SupportQueue@default"');
+            ->and($xml)->toContain('application="callcenter" data="queue_'.$queue->id.'@default"');
     });
 });
 

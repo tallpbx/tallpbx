@@ -91,8 +91,8 @@ describe('Service Operations', function () {
         expect($xml)->toBeNull();
     });
 
-    it('generates dialplan xml for enabled conferences with pin and max members', function () {
-        $this->service->create([
+    it('generates dialplan XML using the configured profile and PIN', function () {
+        $conference = $this->service->create([
             'tenant_id' => $this->tenant->id,
             'name' => 'BoardRoom',
             'profile' => 'cdquality',
@@ -107,9 +107,7 @@ describe('Service Operations', function () {
             ->and($xml)->toContain('extension name="conference_BoardRoom"')
             ->and($xml)->toContain('condition field="destination_number" expression="^BoardRoom$"')
             ->and($xml)->toContain('application="conference"')
-            ->and($xml)->toContain('BoardRoom@cdquality')
-            ->and($xml)->toContain('+pin_9876')
-            ->and($xml)->toContain('+max-members_25');
+            ->and($xml)->toContain('conference_'.$conference->id.'@cdquality+9876+flags{wait-mod|moderator-notify}');
     });
 });
 

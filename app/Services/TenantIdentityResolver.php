@@ -151,8 +151,6 @@ class TenantIdentityResolver implements TenantIdentityResolverInterface
         if ($accounts->count() !== 1) {
             if ($accounts->count() > 1) {
                 Log::warning('TenantIdentityResolver: ambiguous domain+username — multiple tenants match.', [
-                    'username' => $username,
-                    'domain' => $domain,
                     'tenant_count' => $accounts->count(),
                 ]);
             }

@@ -1633,7 +1633,7 @@ it('injects native mariadb odbc-dsn into sofia profiles, callcenter.conf, and vo
         'enabled' => true,
     ]);
 
-    Queue::factory()->create([
+    $queue = Queue::factory()->create([
         'tenant_id' => $tenant->id,
         'name' => 'support_queue',
         'enabled' => true,
@@ -1699,7 +1699,7 @@ it('injects native mariadb odbc-dsn into sofia profiles, callcenter.conf, and vo
     ]))
         ->assertOk()
         ->assertSee('<param name="odbc-dsn" value="'.$expectedDsn.'"/>', false)
-        ->assertSee('<queue name="support_queue@default">', false);
+        ->assertSee('<queue name="queue_'.$queue->id.'@default">', false);
 
     $this->get('/api/v1/xml-handler?'.http_build_query([
         'section' => 'configuration',

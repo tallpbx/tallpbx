@@ -32,7 +32,7 @@
                     <tbody>
                         @foreach ($conferences as $conf)
                             <tr>
-                                <td class="font-medium">{{ $conf['name'] }}</td>
+                                <td class="font-medium">{{ $conf['display_name'] ?? $conf['name'] }}</td>
                                 <td>{{ $conf['members'] }}</td>
                                 <td><span class="badge badge-ghost badge-sm">{{ $conf['status'] }}</span></td>
                                 @if ($this->canMute || $this->canKick)

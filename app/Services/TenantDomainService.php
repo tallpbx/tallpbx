@@ -89,7 +89,6 @@ class TenantDomainService implements TenantDomainServiceInterface
         if ($matches->count() !== 1) {
             if ($matches->count() > 1) {
                 Log::warning('TenantDomainService: ambiguous domain lookup — multiple tenants match.', [
-                    'domain' => $domain,
                     'tenant_count' => $matches->count(),
                 ]);
             }

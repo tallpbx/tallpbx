@@ -41,7 +41,7 @@ class SofiaConfigXmlBuilder
      * Returns empty configuration sections by default. Real
      * configuration will be served once relevant modules exist.
      */
-    public function buildConfigurationXml(string $keyName, string $keyValue, bool $includeAllTenantConfiguration = false): string
+    public function buildConfigurationXml(string $keyName, string $keyValue, bool $includeAllTenantConfiguration = false, string $conferenceName = ''): string
     {
         $configurationName = $this->resolveConfigurationName($keyName, $keyValue);
 
@@ -53,7 +53,7 @@ class SofiaConfigXmlBuilder
                 $includeAllTenantConfiguration || $this->tenantManager->getTenantId() === null,
             ),
             'ivr.conf' => $this->buildIvrConfigurationXml($includeAllTenantConfiguration),
-            'conference.conf' => $this->buildConferenceConfigurationXml($includeAllTenantConfiguration),
+            'conference.conf' => $this->buildConferenceConfigurationXml($includeAllTenantConfiguration, $conferenceName),
             'callcenter.conf' => $this->buildCallCenterConfigurationXml($includeAllTenantConfiguration),
             'voicemail.conf' => $this->buildVoicemailConfigurationXml(),
             'local_stream.conf' => $this->buildLocalStreamConfigurationXml(),
@@ -413,7 +413,7 @@ class SofiaConfigXmlBuilder
     /**
      * Build conference configuration XML from tenant conference data.
      */
-    private function buildConferenceConfigurationXml(bool $includeAllConferences = false): string
+    private function buildConferenceConfigurationXml(bool $includeAllConferences, string $conferenceName): string
     {
         $tenantId = $this->tenantManager->getTenantId();
 
@@ -423,18 +423,23 @@ class SofiaConfigXmlBuilder
         $xml .= '    <configuration name="conference.conf" description="Conference rooms">'."\n";
         $xml .= '      <profiles>'."\n";
 
+        // A native room lookup supplies its runtime name. Use that room's settings
+        // while returning the profile name requested by the dialplan argument.
+        $roomId = str_starts_with($conferenceName, 'conference_') ? substr($conferenceName, strlen('conference_')) : null;
+
         /** @var Collection<int, Conference> $conferences */
         $conferences = Conference::withoutGlobalScope('tenant')
             ->when($tenantId !== null, fn ($query) => $query->where('tenant_id', $tenantId))
             // Fail closed: with no tenant context and no include-all flag, no conferences are served.
             ->when($tenantId === null && ! $includeAllConferences, fn ($query) => $query->whereRaw('1 = 0'))
+            ->when($roomId !== null, fn ($query) => $query->whereKey($roomId))
             ->where('enabled', true)
             ->orderBy('name')
             ->get();
 
         foreach ($conferences as $conf) {
-            $safeName = $this->escapeXml($conf->name);
             $safeProfile = $this->escapeXml($conf->profile ?? 'default');
+            $safeName = $roomId === null ? $this->escapeXml($conf->name) : $safeProfile;
             $maxMembers = $conf->max_members > 0 ? $conf->max_members : 50;
 
             $xml .= '        <profile name="'.$safeName.'">'."\n";
@@ -491,7 +496,7 @@ class SofiaConfigXmlBuilder
             ->get();
 
         foreach ($queues as $queue) {
-            $safeName = $this->escapeXml($queue->name.'@default');
+            $safeName = $this->escapeXml($queue->runtimeName());
             $safeStrategy = $this->escapeXml($queue->strategy ?? 'longest-idle-agent');
             $timeout = $queue->timeout > 0 ? $queue->timeout : 30;
             $moh = $queue->music_on_hold ?? '';

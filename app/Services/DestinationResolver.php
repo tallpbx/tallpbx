@@ -97,11 +97,12 @@ class DestinationResolver
      * @param  string  $kind  One of the KIND_* constants
      * @param  string  $identifier  The destination identifier (UUID, number, or name)
      * @param  int  $tenantId  The owning tenant ID
+     * @param  bool  $requireManagedId  Restrict queue and bridge lookups to their UUIDs.
      * @return array{application: string, data: string}
      *
      * @throws InvalidArgumentException When the kind is unknown or the destination is not found
      */
-    public function resolve(string $kind, string $identifier, int $tenantId): array
+    public function resolve(string $kind, string $identifier, int $tenantId, bool $requireManagedId = false): array
     {
         return match ($kind) {
             self::KIND_EXTENSION => $this->resolveExtension($identifier, $tenantId),
@@ -109,8 +110,8 @@ class DestinationResolver
             self::KIND_IVR => $this->resolveIvr($identifier, $tenantId),
             self::KIND_VOICEMAIL => $this->resolveVoicemail($identifier, $tenantId),
             self::KIND_EXTERNAL => $this->resolveExternal($identifier, $tenantId),
-            self::KIND_CONFERENCE => $this->resolveConference($identifier, $tenantId),
-            self::KIND_QUEUE => $this->resolveQueue($identifier, $tenantId),
+            self::KIND_CONFERENCE => $this->resolveConference($identifier, $tenantId, $requireManagedId),
+            self::KIND_QUEUE => $this->resolveQueue($identifier, $tenantId, $requireManagedId),
             self::KIND_CUSTOM => $this->resolveCustom($identifier),
             default => throw new InvalidArgumentException("Unknown destination kind: {$kind}"),
         };
@@ -251,14 +252,16 @@ class DestinationResolver
     /**
      * Resolve a conference bridge destination.
      */
-    private function resolveConference(string $identifier, int $tenantId): array
+    private function resolveConference(string $identifier, int $tenantId, bool $requireId): array
     {
         $bridge = Bridge::withoutGlobalScope('tenant')
             ->where('tenant_id', $tenantId)
             ->where('enabled', true)
-            ->where(function ($query) use ($identifier) {
-                $query->where('bridge_name', $identifier)
-                    ->orWhere('id', $identifier);
+            ->where(function ($query) use ($identifier, $requireId): void {
+                $query->where('id', $identifier);
+                if (! $requireId) {
+                    $query->orWhere('bridge_name', $identifier);
+                }
             })
             ->first();
 
@@ -266,27 +269,27 @@ class DestinationResolver
             throw new InvalidArgumentException("Conference bridge not found: {$identifier} in tenant {$tenantId}");
         }
 
-        $confData = $bridge->pin_number !== null && $bridge->pin_number !== ''
-            ? "{$bridge->bridge_name}@default+pin_{$bridge->pin_number}"
-            : "{$bridge->bridge_name}@default";
+        $data = $bridge->conferenceArgument();
+        if ($data === null) {
+            throw new InvalidArgumentException('Conference bridge has an invalid PIN.');
+        }
 
-        return [
-            'application' => 'conference',
-            'data' => $confData,
-        ];
+        return ['application' => 'conference', 'data' => $data];
     }
 
     /**
      * Resolve a call center queue destination.
      */
-    private function resolveQueue(string $identifier, int $tenantId): array
+    private function resolveQueue(string $identifier, int $tenantId, bool $requireId): array
     {
         $queue = Queue::withoutGlobalScope('tenant')
             ->where('tenant_id', $tenantId)
             ->where('enabled', true)
-            ->where(function ($query) use ($identifier) {
-                $query->where('name', $identifier)
-                    ->orWhere('id', $identifier);
+            ->where(function ($query) use ($identifier, $requireId): void {
+                $query->where('id', $identifier);
+                if (! $requireId) {
+                    $query->orWhere('name', $identifier);
+                }
             })
             ->first();
 
@@ -296,7 +299,7 @@ class DestinationResolver
 
         return [
             'application' => 'callcenter',
-            'data' => $queue->name,
+            'data' => $queue->runtimeName(),
         ];
     }
 

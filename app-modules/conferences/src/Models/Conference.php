@@ -43,6 +43,21 @@ class Conference extends Model
         'enabled',
     ];
 
+    /** Name used by FreeSWITCH to identify this room across calls. */
+    public function runtimeName(): string
+    {
+        return 'conference_'.$this->id;
+    }
+
+    /** FreeSWITCH conference application argument for this room. */
+    public function conferenceArgument(): string
+    {
+        $pin = $this->pin;
+
+        return $this->runtimeName().'@'.($this->profile ?? 'default')
+            .($pin !== null && $pin !== '' ? '+'.$pin : '').'+flags{wait-mod|moderator-notify}';
+    }
+
     /**
      * The attributes that should be cast to native types.
      *

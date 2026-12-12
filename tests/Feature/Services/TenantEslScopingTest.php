@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Models\Tenant;
 use App\Models\TenantDomain;
 use App\Services\TenantEslScoping;
+use Modules\Bridges\Models\Bridge;
 use Modules\CallCenters\Models\Queue;
 use Modules\Conferences\Models\Conference;
 use Modules\Extensions\Models\Extension;
@@ -62,19 +63,37 @@ it('keeps conferences matching the tenant name or a member extension', function 
 
 it('keeps queues and agents belonging to the tenant', function () {
     Extension::factory()->create(['tenant_id' => $this->tenant->id, 'extension_number' => '1000']);
-    Queue::factory()->create(['tenant_id' => $this->tenant->id, 'name' => 'support', 'enabled' => true]);
+    $queue = Queue::factory()->create(['tenant_id' => $this->tenant->id, 'name' => 'support', 'enabled' => true]);
+    $foreign = Queue::factory()->create(['tenant_id' => $this->other->id, 'name' => 'support', 'enabled' => true]);
 
     $queues = [
-        ['name' => 'support', 'strategy' => 'longest-idle-agent'],
-        ['name' => 'billing', 'strategy' => 'ring-all'],
+        ['name' => $queue->runtimeName(), 'strategy' => 'longest-idle-agent'],
+        ['name' => $foreign->runtimeName(), 'strategy' => 'ring-all'],
+        ['name' => 'support@default', 'strategy' => 'ring-all'],
     ];
     $agents = [
         ['agent' => '1000@support', 'status' => 'Available'],
         ['agent' => '5000@billing', 'status' => 'Available'],
     ];
 
-    expect(array_column($this->scoping->filterQueuesByTenant($queues, (int) $this->tenant->id), 'name'))->toBe(['support']);
+    $scoped = $this->scoping->filterQueuesByTenant($queues, (int) $this->tenant->id);
+    expect(array_column($scoped, 'name'))->toBe([$queue->runtimeName()])
+        ->and(array_column($scoped, 'display_name'))->toBe(['support']);
     expect(array_column($this->scoping->filterAgentsByTenant($agents, (int) $this->tenant->id), 'agent'))->toBe(['1000@support']);
+});
+
+it('uses the room owner for managed bridges even when both tenants use the same caller ID', function () {
+    Extension::factory()->create(['tenant_id' => $this->tenant->id, 'extension_number' => '1001']);
+    $bridge = Bridge::factory()->create(['tenant_id' => $this->tenant->id, 'bridge_name' => 'Sales', 'enabled' => true]);
+    $foreign = Bridge::factory()->create(['tenant_id' => $this->other->id, 'bridge_name' => 'Sales', 'enabled' => true]);
+    $rooms = [
+        ['name' => $bridge->runtimeName(), 'members_list' => []],
+        ['name' => $foreign->runtimeName(), 'members_list' => [['caller_id' => '1001']]],
+    ];
+
+    $scoped = $this->scoping->filterConferencesByTenant($rooms, $this->tenant->id);
+    expect(array_column($scoped, 'name'))->toBe([$bridge->runtimeName()])
+        ->and(array_column($scoped, 'display_name'))->toBe(['Sales']);
 });
 
 it('keeps registrations whose username maps uniquely to the tenant', function () {

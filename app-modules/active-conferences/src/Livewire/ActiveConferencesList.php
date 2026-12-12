@@ -26,7 +26,7 @@ class ActiveConferencesList extends BaseListComponent
 
     public string $tenantId = 'global';
 
-    /** @var list<array{name: string, members: int, status: string, members_list: list<array{id: string, uuid: string, caller_id: string}>}> */
+    /** @var list<array{name: string, display_name?: string, members: int, status: string, members_list: list<array{id: string, uuid: string, caller_id: string}>}> */
     public array $conferences = [];
 
     private FreeSwitchServiceInterface $fs;
@@ -73,7 +73,7 @@ class ActiveConferencesList extends BaseListComponent
         }
 
         try {
-            $raw = $this->fs->api('conference list');
+            $raw = $this->fs->api('conference json_list');
             $tenantId = ($this->isAdminGuard() && ! app(TenantManager::class)->hasTenant())
                 ? null
                 : $this->tenantId();
@@ -108,39 +108,42 @@ class ActiveConferencesList extends BaseListComponent
     }
 
     /**
-     * Parse the plain-text "conference list" output into conference rows
-     * with their member lines.
+     * Parse native FreeSWITCH conference and caller records for the monitor.
      */
     private function parseConferences(string $raw): array
     {
-        $lines = explode("\n", trim($raw));
-        $confs = [];
-        $current = null;
+        $conferences = [];
+        $rooms = json_decode($raw, true);
 
-        foreach ($lines as $line) {
-            $line = trim($line);
-
-            if ($line === '') {
-                continue;
-            }
-
-            // A conference header starts a new block; member lines below it
-            // use FreeSWITCH's member format: id;uuid;caller_id;conf;flags...
-            if (preg_match('/^Conference\s+(\S+)\s+\(members:\s+(\d+)\)\s+(\w+)/i', $line, $m)) {
-                $confs[] = ['name' => $m[1], 'members' => (int) $m[2], 'status' => $m[3], 'members_list' => []];
-                // Track the block by index so later member lines attach to it
-                // (references would clobber earlier blocks on the next header).
-                $current = count($confs) - 1;
-
-                continue;
-            }
-
-            if ($current !== null && preg_match('/^(\d+);([0-9a-f-]+);([^;]+);/', $line, $m)) {
-                $confs[$current]['members_list'][] = ['id' => $m[1], 'uuid' => $m[2], 'caller_id' => $m[3]];
-            }
+        if (! is_array($rooms)) {
+            return [];
         }
 
-        return $confs;
+        foreach ($rooms as $room) {
+            if (! is_string($room['conference_name'] ?? null) || $room['conference_name'] === '') {
+                continue;
+            }
+
+            $members = [];
+            foreach ($room['members'] ?? [] as $member) {
+                if (($member['type'] ?? null) === 'caller' && isset($member['id'], $member['uuid'])) {
+                    $members[] = [
+                        'id' => (string) $member['id'],
+                        'uuid' => (string) $member['uuid'],
+                        'caller_id' => (string) ($member['caller_id_number'] ?? ''),
+                    ];
+                }
+            }
+
+            $conferences[] = [
+                'name' => $room['conference_name'],
+                'members' => (int) ($room['member_count'] ?? 0),
+                'status' => ! empty($room['locked']) ? 'locked' : (! empty($room['running']) ? 'running' : 'waiting'),
+                'members_list' => $members,
+            ];
+        }
+
+        return $conferences;
     }
 
     /**
@@ -179,7 +182,7 @@ class ActiveConferencesList extends BaseListComponent
         }
 
         try {
-            $raw = $this->fs->api('conference list');
+            $raw = $this->fs->api('conference json_list');
             $scoped = $this->scoping->filterConferencesByTenant(
                 $this->parseConferences($raw),
                 $this->tenantId()

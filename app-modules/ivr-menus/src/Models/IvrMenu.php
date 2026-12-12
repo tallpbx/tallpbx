@@ -122,6 +122,12 @@ class IvrMenu extends Model
         return $this->hasMany(IvrMenuPrompt::class, 'ivr_menu_id');
     }
 
+    /** Name used by the FreeSWITCH IVR application and native submenu entries. */
+    public function runtimeName(): string
+    {
+        return 'ivr_'.$this->id;
+    }
+
     /** Return the managed local greeting asset. */
     public function mediaAsset(): MorphOne
     {

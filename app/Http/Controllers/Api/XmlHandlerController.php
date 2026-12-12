@@ -347,7 +347,10 @@ class XmlHandlerController extends Controller
             $this->tenantManager->clear();
         }
 
-        $xml = $this->configBuilder->buildConfigurationXml($keyName, $keyValue, $domain === '');
+        $conferenceName = $request->input('conference_name', '');
+        $xml = $this->configBuilder->buildConfigurationXml(
+            $keyName, $keyValue, $domain === '', is_string($conferenceName) ? $conferenceName : '',
+        );
 
         return $this->xmlResponse($xml);
     }

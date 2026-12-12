@@ -403,6 +403,7 @@ class FreeSwitchService implements FreeSwitchServiceInterface
         'count',
         'get',
         'xml_list',
+        'json_list',
     ];
 
     /**

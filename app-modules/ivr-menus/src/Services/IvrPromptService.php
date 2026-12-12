@@ -172,9 +172,7 @@ class IvrPromptService
         $recordingId = $menu->prompt_recordings[$slot] ?? null;
 
         if ($recordingId !== null) {
-            $recording = $this->recording($menu->tenant_id, $recordingId);
-
-            return $recording === null ? null : $this->recordingPath($recording);
+            return $this->resolveRecordingPath($menu->tenant_id, $recordingId);
         }
 
         $prompt = $menu->prompts()->withoutGlobalScope('tenant')->where('tenant_id', $menu->tenant_id)
@@ -191,6 +189,14 @@ class IvrPromptService
         $path = $menu->getAttribute(self::Slots[$slot][0]);
 
         return is_string($path) && $path !== '' ? $path : null;
+    }
+
+    /** Resolve playable media for an enabled recording in the owning tenant. */
+    public function resolveRecordingPath(int $tenantId, string $recordingId): ?string
+    {
+        $recording = $this->recording($tenantId, $recordingId);
+
+        return $recording === null ? null : $this->recordingPath($recording);
     }
 
     /** Requeue due revisions, including those whose original dispatch failed. */

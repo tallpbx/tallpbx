@@ -52,6 +52,11 @@ class BridgeService extends CrudService implements ContextWideDialplanXmlContrib
         $xml = '';
 
         foreach ($bridges as $bridge) {
+            $conference = $bridge->conferenceArgument();
+            if ($conference === null) {
+                continue;
+            }
+
             $safeName = htmlspecialchars($bridge->bridge_name, ENT_XML1 | ENT_QUOTES, 'UTF-8');
             $safeDest = htmlspecialchars($bridge->destination_number, ENT_XML1 | ENT_QUOTES, 'UTF-8');
 
@@ -60,19 +65,13 @@ class BridgeService extends CrudService implements ContextWideDialplanXmlContrib
             $xml .= "          <action application=\"answer\"/>\n";
             $xml .= "          <action application=\"sleep\" data=\"1000\"/>\n";
 
-            if ($bridge->pin_number !== null && $bridge->pin_number !== '') {
-                $safePin = htmlspecialchars($bridge->pin_number, ENT_XML1 | ENT_QUOTES, 'UTF-8');
-                $confData = htmlspecialchars("{$safeName}@default+pin_{$safePin}", ENT_XML1 | ENT_QUOTES, 'UTF-8');
-                $xml .= "          <action application=\"conference\" data=\"{$confData}\"/>\n";
-            } else {
-                $confData = htmlspecialchars("{$safeName}@default", ENT_XML1 | ENT_QUOTES, 'UTF-8');
-                $xml .= "          <action application=\"conference\" data=\"{$confData}\"/>\n";
-            }
+            $confData = htmlspecialchars($conference, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+            $xml .= "          <action application=\"conference\" data=\"{$confData}\"/>\n";
 
             $xml .= "        </condition>\n";
             $xml .= "      </extension>\n";
         }
 
-        return $xml;
+        return $xml !== '' ? $xml : null;
     }
 }

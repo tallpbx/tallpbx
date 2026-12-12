@@ -138,7 +138,7 @@ class BridgesEdit extends BaseEditComponent
         $rules = [
             'bridgeName' => ['required', 'string', 'max:255'],
             'destinationNumber' => ['required', 'string', 'max:255'],
-            'pinNumber' => ['nullable', 'string', 'max:20'],
+            'pinNumber' => ['nullable', 'string', 'regex:/\A[0-9]{1,20}\z/'],
             'description' => ['nullable', 'string', 'max:65535'],
         ];
 

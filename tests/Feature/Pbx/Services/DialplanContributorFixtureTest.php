@@ -62,7 +62,7 @@ it('generates bridge XML with conference application', function () {
     $tenant = Tenant::factory()->create();
     $service = app(BridgeService::class);
 
-    Bridge::factory()->create([
+    $bridge = Bridge::factory()->create([
         'tenant_id' => $tenant->id,
         'bridge_name' => 'sales_bridge',
         'destination_number' => '3000',
@@ -77,14 +77,14 @@ it('generates bridge XML with conference application', function () {
         ->toContain('^3000$')
         ->toContain('application="answer"')
         ->toContain('application="conference"')
-        ->toContain('sales_bridge@default');
+        ->toContain('bridge_'.$bridge->id.'@default');
 });
 
 it('generates bridge XML with PIN when configured', function () {
     $tenant = Tenant::factory()->create();
     $service = app(BridgeService::class);
 
-    Bridge::factory()->create([
+    $bridge = Bridge::factory()->create([
         'tenant_id' => $tenant->id,
         'bridge_name' => 'secure_room',
         'destination_number' => '4000',
@@ -97,7 +97,7 @@ it('generates bridge XML with PIN when configured', function () {
     expect($xml)
         ->toContain('bridge_secure_room')
         ->toContain('conference')
-        ->toContain('secure_room@default+pin_9876');
+        ->toContain('bridge_'.$bridge->id.'@default+9876');
 });
 
 it('excludes disabled bridges from XML', function () {
@@ -389,7 +389,7 @@ it('generates call center queue XML', function () {
     $tenant = Tenant::factory()->create();
     $service = app(CallCenterService::class);
 
-    Queue::factory()->create([
+    $queue = Queue::factory()->create([
         'tenant_id' => $tenant->id,
         'name' => 'support_queue',
         'strategy' => 'longest-idle-agent',
@@ -403,7 +403,7 @@ it('generates call center queue XML', function () {
         ->toContain('callcenter_support_queue')
         ->toContain('application="answer"')
         ->toContain('application="callcenter"')
-        ->toContain('support_queue@default');
+        ->toContain('queue_'.$queue->id.'@default');
 });
 
 it('excludes disabled call center queues from XML', function () {
@@ -467,10 +467,11 @@ it('generates conference XML with flags and max members', function () {
     $tenant = Tenant::factory()->create();
     $service = app(ConferenceService::class);
 
-    Conference::factory()->create([
+    $conference = Conference::factory()->create([
         'tenant_id' => $tenant->id,
         'name' => 'boardroom',
         'profile' => 'default',
+        'pin' => null,
         'max_members' => 50,
         'enabled' => true,
     ]);
@@ -482,15 +483,14 @@ it('generates conference XML with flags and max members', function () {
         ->toContain('application="answer"')
         ->toContain('conference_flags=wait-mod|moderator-notify')
         ->toContain('application="conference"')
-        ->toContain('boardroom@default')
-        ->toContain('max-members_50');
+        ->toContain('conference_'.$conference->id.'@default+flags{wait-mod|moderator-notify}');
 });
 
 it('generates conference XML with PIN when configured', function () {
     $tenant = Tenant::factory()->create();
     $service = app(ConferenceService::class);
 
-    Conference::factory()->create([
+    $conference = Conference::factory()->create([
         'tenant_id' => $tenant->id,
         'name' => 'secure_conf',
         'profile' => 'default',
@@ -502,7 +502,7 @@ it('generates conference XML with PIN when configured', function () {
 
     expect($xml)
         ->toContain('conference_secure_conf')
-        ->toContain('pin_1234');
+        ->toContain('conference_'.$conference->id.'@default+1234+flags{');
 });
 
 it('excludes disabled conferences from XML', function () {

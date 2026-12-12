@@ -30,7 +30,7 @@
                         <tbody>
                             @foreach ($queues as $q)
                                 <tr>
-                                    <td class="font-medium">{{ $q['name'] }}</td>
+                                    <td class="font-medium">{{ $q['display_name'] ?? $q['name'] }}</td>
                                     <td><span class="badge badge-ghost badge-sm">{{ $q['strategy'] }}</span></td>
                                 </tr>
                             @endforeach
