@@ -2,7 +2,7 @@
 
 **Date** 2026-12-11
 
-**Status** Design review — target release `6.0.0`; D1–D5 recorded in the [Decision log](#decision-log); seven implementation-shaping investigations remain open in [Open design investigations](#open-design-investigations)
+**Status** Design decisions recorded for `6.0.0`. See the [Decision log](#decision-log).
 
 ## Intent
 
@@ -26,7 +26,7 @@ Out of scope: registration policy, SSO and LDAP, the tenant model itself, and ho
 ## Findings that motivate the change
 
 1. **Two identities share one session.** During impersonation the higher-privileged administrator remains authenticated while the application acts as the lower-privileged user. Every authorization site must decide which identity is authoritative, and the decision is easy to get wrong.
-2. **Guard-first checks already bypass impersonation scoping.** [`MediaAssetAuthorizationService`](../../app-modules/file-stores/src/Services/MediaAssetAuthorizationService.php#L46-L63) reads the `admin` guard first, so an impersonation session resolves the supervising administrator, takes the admin branch, and skips the tenant-membership check. Asset UUIDs limit practical exposure, but the behaviour contradicts the documented invariant that impersonation is tenant-user mode. Dozens of module call sites across the panel make comparable guard-based permission or audit decisions. The correction ships as an independent security patch before this merge (D5).
+2. **Guard-first checks can bypass impersonation scoping.** Before D5, [`MediaAssetAuthorizationService`](../../app-modules/file-stores/src/Services/MediaAssetAuthorizationService.php) read the `admin` guard first. During impersonation, this selected the supervising administrator and skipped the tenant-membership check. The standalone D5 patch corrects media authorization on 5.x before the guard merge. Other guard-based permission and audit decisions across the panel still need review during the merge.
 3. **The duplication is structural, not incidental.** Two models reimplement `getPermissionNames()`, `hasPermission()`, `isSuperAdmin()`, `preferredLocale()`, casts, and factories. Profile, theme, and display components branch on `instanceof Admin` only to choose a table or a resolver.
 4. **Some dual-guard code is already dead or inconsistent.** The `admin` middleware alias is unused, the admin password broker has no flow, and the testing bridge must sign out the opposite guard so a previous identity cannot leak into the next request.
 
@@ -38,7 +38,7 @@ One `users` table, one session guard, one group pivot.
 | --- | --- |
 | Table | `users` only; `admins` and `admin_group` become inert legacy tables |
 | Discriminator | `users.account_type` string(20), default `tenant`, indexed, cast to an enum |
-| Guard | One session guard using the `users` provider; the guard name is under investigation (I1) |
+| Guard | One `panel` session guard using the `users` provider |
 | Login | One `/panel/login`; generic failures, throttle, disabled-account rejection |
 | Groups | One `group_user` pivot for administrators and tenant users |
 | System vs tenant groups | `groups.tenant_id IS NULL` identifies system groups |
@@ -54,7 +54,7 @@ The `MediaAssetAuthorizationService` correction ships as a standalone patch on t
 - A tenant actor, including an impersonated user, may access an asset only when its tenant matches the active tenant, the tenant is enabled, and the actor currently belongs to it. Resolve the active tenant server-side. Membership in the asset's tenant alone is insufficient.
 - Deny when the actor is unavailable, the active tenant is missing, disabled, or foreign to the actor, or the category permission is absent. An impersonated request uses the target's permissions and tenant context throughout.
 - A real system administrator retains cross-tenant access with the required category permission.
-- Regression tests cover an allowed asset in the active tenant, denial for another assigned tenant and an unassigned tenant, missing and disabled tenant context, a removed membership, an invalid impersonation supervisor, and missing category permission. Exercise both ordinary tenant and impersonated requests, as well as the real administrator allow and deny cases. Assert that denied requests return no asset bytes.
+- Regression tests cover an allowed asset in the active tenant, denial for another assigned tenant and an unassigned tenant, missing and disabled tenant context, a removed membership, an invalid impersonation supervisor, and missing category permission. Exercise ordinary tenant, impersonated, and real administrator requests through both the stream and download HTTP routes. Assert that denied requests return no asset bytes.
 
 ## Identity and permissions
 
@@ -109,10 +109,10 @@ A is reopened if a concrete requirement appears for one login that is both a sys
 
 - `PanelActor::resolve(): ?User` is the sole resolver for authorization, including Livewire, policies, and private channels. For an ordinary session it returns the enabled authenticated user. During impersonation it returns the enabled tenant target only while the authenticated principal matches the stored target ID and the original supervisor still exists, is enabled, is an administrator, and holds `admin.impersonate`. Invalid impersonation state resolves to `null` for ordinary requests, with no fallback to a supervisor identity.
 - `isAdmin()` requires an effective administrator actor. During impersonation, authorization and tenant scoping use the target account.
-- Start requires an authorized administrator outside an impersonation session. Whether it must also require an enabled tenant target with an enabled tenant membership is under investigation (I4). Start selects the target's first enabled tenant and binds the target ID, supervisor's unified user ID, and start time in server-side session state under a new versioned key.
+- Start requires an authorized administrator outside an impersonation session and an enabled tenant target with at least one enabled tenant membership. If the target is ineligible, reject the request before changing the administrator session and tell the administrator why impersonation could not start. Start selects the target's first enabled tenant and binds the target ID, supervisor's unified user ID, start time, and identity snapshots in server-side session state under a new versioned key.
 - Start and stop replace the guard principal, regenerate the session ID and CSRF token, clear the shared remember-me cookie and any queued replacement, and sign in the replacement principal without remember-me. Clear the prior tenant selection on both transitions.
 - Use a CSRF-protected stop action that remains reachable with valid current-format session state when the target loses membership, is disabled, or is deleted. Restore the supervisor only when the current session still belongs to that impersonation and the supervisor passes the same eligibility checks as above. A deleted target may leave the guard without a model, so the stop action checks the session's stored guard principal ID against the bound target ID. Invalid or mismatched state or an ineligible supervisor ends the session and requires a fresh login. Logout clears the impersonation state and ends the session without restoring the supervisor.
-- Impersonation logs record the supervisor in `admin_user_id` and the target in `user_id`. Whether the existing `admin_name` and `user_email` snapshots are populated for new rows, and how legacy rows are treated, is under investigation (I5). Security and certificate audit rows recorded during impersonation attribute the action to the supervisor. The impersonation log identifies the target. Audit attribution supplies no authorization privileges.
+- Impersonation logs record the supervisor in `admin_user_id`, the target in `target_user_id`, and the session-start snapshots in `admin_name` and `user_email`. Record stop for a session bound to the stored target even when either account has been deleted. Use a null foreign key for the missing account and retain its snapshot. Security and certificate audit rows recorded during impersonation attribute the action to the supervisor. Audit attribution supplies no authorization privileges.
 
 ## Tenant scoping
 
@@ -129,20 +129,21 @@ A is reopened if a concrete requirement appears for one login that is both a sys
 
 | Table | Legacy column | Unified column | Delete rule |
 | --- | --- | --- | --- |
-| `impersonation_logs` | `admin_id` | `admin_user_id` | Cascade (under investigation — I3) |
+| `impersonation_logs` | `admin_id` | `admin_user_id` | Set null |
+| `impersonation_logs` | `user_id` | `target_user_id` | Set null |
 | `security_audit_logs` | `admin_id` | `admin_user_id` | Set null |
 | `security_bans` | `unbanned_by_admin_id` | `unbanned_by_user_id` | Set null |
 | `certificate_audit_logs` | `admin_id` | `admin_user_id` | Set null |
 
-Make the legacy `impersonation_logs.admin_id` column nullable while retaining its constraint, so new rows can leave it empty. Require a non-null `impersonation_logs.admin_user_id` after backfill. Add the corresponding index for the new security audit actor column. Keep `admins` and `admin_group` inert under D2. The `admin_group.admin_id` constraint continues to reference `admins.id`. The legacy schema remains available for migration verification and a future backed-up prune. A fresh 6.0 install has no legacy data; whether it still creates the empty legacy tables is under investigation (I6).
+Make both legacy impersonation references nullable and retain their constraints. After validating the copied references for a batch, clear both legacy columns in the same transaction so the old cascading constraints cannot delete migrated logs. New rows leave both legacy columns empty. Add the corresponding index for the new security audit actor column. Keep `admins` and `admin_group` inert under D2. The `admin_group.admin_id` constraint continues to reference `admins.id`. Fresh 6.0 installs create empty legacy tables through the existing baseline migrations and apply the same additive schema.
 
 ### Cutover and data migration
 
-1. Use a dedicated 5.x-to-6.0 cutover. Quiesce panel traffic and processes that write affected data, including queued work and scheduled jobs. Hold an exclusive upgrade lock, verify a restorable pre-upgrade backup, and check for duplicate emails under the destination table's uniqueness rules before changing the database. Abort with the conflicting addresses for operator resolution. The normal Git updater must direct operators to this cutover before switching a 5.x installation to 6.0.
-2. Add `users.account_type` and its index. Create a durable mapping keyed by old administrator ID with a unique unified user ID. Copy administrator rows with new database-assigned IDs, preserving password hashes, profile data, timestamps and enabled state. Whether copied rows receive an `email_verified_at` value is under investigation (I7). Commit each account copy and its mapping together. Preserve existing tenant user IDs and use the recorded map on retry.
-3. Copy administrator group memberships to `group_user` idempotently, preserving assignments and pivot timestamps. Add and backfill the new actor references using the mapping. Keep null audit actors null and stop on an unmappable non-null actor.
+1. Use a dedicated 5.x-to-6.0 cutover and acquire an exclusive upgrade lock before quiescing the application. Quiesce panel traffic and stop producers of affected work, including scheduled jobs. Let queued and in-flight work that carries legacy identity references or depends on the old schema finish on 5.x before taking the backup. If such work cannot finish, abort before migration. This includes backup restore operations and retries because the restore runner resolves a persisted legacy administrator ID. Preserve completed requester snapshots as historical records. Stop workers before migration and resume them only after cutover validation. Verify a restorable pre-upgrade backup and check for duplicate emails under the destination table's uniqueness rules before changing the database. Abort with the conflicting addresses for operator resolution. The normal Git updater must direct operators to this cutover before switching a 5.x installation to 6.0.
+2. Add `users.account_type` and its index. Create a durable mapping keyed by old administrator ID with a unique unified user ID. Copy administrator rows with new database-assigned IDs, preserving password hashes, profile data, timestamps and enabled state. Leave `email_verified_at` null for copied administrators because 5.x recorded no verification for them. Commit each account copy and its mapping together. Preserve existing tenant user IDs and use the recorded map on retry.
+3. Copy administrator group memberships to `group_user` idempotently, preserving assignments and pivot timestamps. Add and backfill the new administrator references using the mapping. Copy impersonation target IDs unchanged into `target_user_id`. Preserve existing snapshots and leave missing historical snapshots null. Verify both copies before clearing the legacy impersonation references. On retry, treat rows with cleared legacy references as already migrated. Keep null audit actors null and stop on an unmappable non-null actor.
 4. For each administrator notification with type `App\Models\Admin` or `admin`, update **both** `notifiable_type` to `user` and `notifiable_id` to the mapped user ID in the same database update. Select rows by their legacy type so retries never remap converted notifications. Preserve tenant notifications and stop on an administrator notification whose owner is unmappable.
-5. Verify the copied accounts, groups, references, and notification owners against the legacy data and mapping while writes are still quiesced. Verify the session cutover and exercise sign-in and tenant scoping before reopening affected traffic and resuming writers. Retain the mapping for later module reconciliation and recovery evidence.
+5. Verify the copied accounts, groups, and notification owners against the legacy data and mapping while writes are still quiesced. Confirm actor-reference backfill checks passed before legacy impersonation references were cleared, and verify that no impersonation rows still use the legacy columns. Verify the session cutover and exercise sign-in and tenant scoping before reopening affected traffic and resuming writers. Retain the mapping for later module reconciliation and recovery evidence.
 
 Record completion per stage. MariaDB commits schema changes independently of the surrounding data transaction. On retry, verify the actual schema and constraints before applying each pending change, including when a change committed just before its checkpoint was recorded. Resume with the same mapping and repeatable writes. Keep traffic quiesced until validation succeeds.
 
@@ -152,7 +153,7 @@ Run the actor-reference upgrade for existing Security and Certificates tables ev
 
 ### Forced re-authentication
 
-The unified guard must establish a fresh authentication namespace before the application serves panel requests. What 'fresh' means in Laravel — which session key, remember-me cookie, and session-store action are required — is under investigation (I2). The cutover must discard legacy `admin` and `web` authentication state, both remember-me cookies, legacy impersonation keys, and selected tenant state; legacy values are never imported into the new namespace or read by the stop action. Whether both administrators and tenant users must sign in again depends on the guard-name investigation (I1). In-flight 5.x impersonation sessions end at cutover.
+Before reopening panel traffic, configure only the `panel` session guard and switch Laravel to a new session cookie name. Laravel uses the guard name in both its session login key and its remember-me cookie name. Use only the versioned impersonation session key and initialize tenant selection after sign-in. Existing session records may expire normally. Every panel account signs in again, and in-flight 5.x impersonation ends at cutover.
 
 ### Rollback
 
@@ -192,101 +193,13 @@ Peer practice is split. FreePBX and FusionPBX keep one user record and grant adm
 
 ## Verification and release
 
-- **Migration tests:** use overlapping legacy administrator and tenant IDs. Verify duplicate-email preflight leaves the database untouched, copied accounts keep their credentials and groups, all actor references point to the correct unified IDs, and nullable audit actors stay null. Verify notifications using either legacy type resolve to the mapped administrator and existing tenant notifications retain their owner. Exercise the resulting foreign-key delete rules.
-- **MariaDB upgrade rehearsal:** run with the production migration guard enabled. Inject interruptions after schema creation, after committing account copies and mappings, and during reference backfill. Resume each attempt and verify stable IDs, correct ownership and no duplicated accounts or group memberships. Rehearse restoring the pre-upgrade backup and matching 5.x code. Cover fresh install, disabled modules with existing tables, and modules first installed or enabled after cutover.
+- **Migration tests:** use overlapping legacy administrator and tenant IDs. Verify duplicate-email preflight leaves the database untouched, copied accounts keep their credentials and groups, all actor references point to the correct unified IDs, and nullable audit actors stay null. Verify notifications using either legacy type resolve to the mapped administrator and existing tenant notifications retain their owner. Verify that deleting either impersonation participant clears only its unified reference and keeps the row and snapshots, including for logs migrated from 5.x.
+- **MariaDB upgrade rehearsal:** run with the production migration guard enabled. Inject interruptions after schema creation, after committing account copies and mappings, and during reference backfill. Resume each attempt and verify stable IDs, correct ownership and no duplicated accounts or group memberships. Rehearse restoring the pre-upgrade backup and matching 5.x code. Cover fresh install, disabled modules with existing tables, and modules first installed or enabled after cutover. Verify unresolved legacy queued work blocks cutover before database writes and completed restore requester snapshots remain readable.
 - **Authentication matrix:** cover administrator and tenant login, generic failures, throttling, disabled accounts, and secret-free shared props. Replay legacy sessions and remember-me cookies from administrators, tenants, and in-flight impersonations. None may authenticate to 6.0 or restore a supervisor through stop.
 - **Account management and permissions:** reject writes to `account_type` through registration, profile changes, CRUD, and forged Livewire requests. Reject attempts to edit passwords, change groups, assign tenancy or tenant ownership, or delete through workflows for the other account type. Verify Super Administrator safeguards, the `admin.*` denial for tenant accounts with system groups, and tenant-only lookup for both password-reset stages.
-- **Impersonation:** cover session and CSRF rotation, clearing a pre-existing remember-me cookie, target ID mismatch, supervisor permission revocation, and target or supervisor disablement and deletion. Verify the stop recovery path, logout without restoration, tenant scoping on list, edit, and media paths, and supervisor audit attribution. D5 runs its own regression cases on 5.x before the merge.
+- **Impersonation:** cover session and CSRF rotation, clearing a pre-existing remember-me cookie, target ID mismatch, supervisor permission revocation, and target or supervisor disablement and deletion. Verify start rejects ineligible targets without changing the session. Verify stop recovery and its audit row when an account is deleted, logout without restoration, tenant scoping on list, edit, and media paths, and supervisor audit attribution. D5 runs its own regression cases on 5.x before the merge.
 - **Regression:** targeted suites per phase, then the full Pest suite with `--parallel`, then the browser smoke suite once before the release commit.
 - **Release documentation:** record the dedicated database cutover, backup and recovery procedure, forced re-authentication for all panel accounts, and termination of in-flight impersonation. `CHANGELOG.md` and `RELEASE-NOTES.md` follow the project rules.
-
-## Open design investigations
-
-D1–D5 settle the security model and the merge shape. The items below are not settled by them. Each is recorded as an investigation: the question, the assumption currently written into this document, the available evidence, and the trade-offs. None is adopted as a direction here, and the implementation plan must not lock a task that depends on an open investigation until that investigation records an outcome.
-
-### I1 — Unified guard name and tenant re-authentication
-
-**Question.** Should the single guard keep Laravel's `web` name, or be renamed to `panel`, `portal`, or another name?
-
-**Current assumption.** The earlier draft named `panel`. The [Chosen approach](#chosen-approach) table now marks the name under investigation, and the re-authentication scope in [Forced re-authentication](#forced-re-authentication) depends on the outcome.
-
-**Evidence.** The tenant guard is `web` today and is referenced 33 times in PHP and Blade, including `auth:web` on the tenant-switch route and `['guards' => ['web', 'admin']]` on two broadcast channels. A Laravel session guard's session key is `login_<guard>_<sha1>`, and its remember-me cookie name includes the guard name and model class. Keeping `web` preserves tenant sessions through the merge; renaming invalidates them. `panel` aligns with the `/panel` route prefix and the existing `auth.panel` middleware alias. `portal` aligns with tenant-facing language but describes only one of the two principal types. `web` is the Laravel default and the current tenant guard name.
-
-**Trade-offs.** Keeping `web` minimizes the cutover blast radius and the rename surface, but leaves a guard name that does not describe the unified panel and retains the old `admin` guard's sibling name. Renaming clarifies the model and gives the cutover a clean authentication namespace, but forces every tenant user to sign in again and turns 33+ call sites, route middleware, broadcast guards, and tests into rename work. A missed explicit `guard('web')` call would silently authorize against the wrong guard, so a rename must be exhaustive and test-enforced.
-
-**Decision required.** The guard name; whether tenant re-authentication is acceptable; and, if renamed, whether a transition alias or a one-release compatibility path is needed for custom modules and broadcasting.
-
-### I2 — Session and remember-me invalidation mechanism
-
-**Question.** What must the cutover actually do to invalidate 5.x authentication state?
-
-**Current assumption.** [Forced re-authentication](#forced-re-authentication) requires a fresh authentication namespace but does not yet name the Laravel mechanism that establishes it.
-
-**Evidence.** Laravel's session cookie is global (`config/session.php` uses the Redis session driver and a single `SESSION_COOKIE`); guards do not own a session cookie. The session guard stores the authenticated identifier under a guard-specific session key, and the remember-me cookie name is guard- and model-specific. Renaming the guard makes the old keys and cookies unreachable without touching the session cookie. Purging the session store (`session:flush` or the Redis session database) invalidates every session, including any non-panel session if one exists; changing the session cookie name has the same effect for browsers that present the old cookie.
-
-**Trade-offs.** Relying on the guard rename alone is the least destructive and already prevents old credentials from authenticating, but old session payloads remain until they expire. A full session purge is simpler to reason about and removes stale impersonation keys, but logs out every session and needs a verified rollback path. The phrases 'session credential' and 'cookie namespace' are not native Laravel terminology and can lead an implementer to look for a per-guard cookie that does not exist.
-
-**Decision required.** Whether the guard rename alone is sufficient or a full session-store purge is required; the exact mechanism and its ordering against the database cutover; and how the mechanism is verified by replaying old session cookies and remember-me cookies.
-
-### I3 — Impersonation log retention on supervisor deletion
-
-**Question.** Should `impersonation_logs.admin_user_id` cascade on delete, or set null and retain the log?
-
-**Current assumption.** The [Additive references](#additive-references) table preserves the current `Cascade` rule.
-
-**Evidence.** The existing `impersonation_logs.admin_id` is non-null and cascades on administrator deletion; the table also stores an `admin_name` snapshot. The other actor references (`security_audit_logs.admin_id`, `security_bans.unbanned_by_admin_id`, `certificate_audit_logs.admin_id`) are nullable and set null on delete. Impersonation logs are therefore the only actor history that disappears with the supervisor.
-
-**Trade-offs.** Cascade preserves current behavior, avoids nullable actor columns, and guarantees no orphaned references. Set null retains the audit trail and the `admin_name` snapshot when a supervisor is deleted, but requires a nullable `admin_user_id` and a rule for rows whose supervisor no longer exists. The merge is the point where the reference is recreated, so changing the rule later means a second migration.
-
-**Decision required.** The retention policy for impersonation history; whether `admin_user_id` is nullable; and whether the existing `admin_name` snapshot is the retention mechanism when the reference is cleared.
-
-### I4 — Impersonation start eligibility
-
-**Question.** Should impersonation start require the target to have an enabled tenant membership?
-
-**Current assumption.** The earlier draft required an enabled tenant target with an enabled tenant membership. The [Actor resolution](#actor-resolution-and-impersonation) section now marks that requirement under investigation.
-
-**Evidence.** The current `ImpersonationService` accepts any `User`. The tenant-scoping middleware fails closed with `403` when a tenant user has no enabled tenant. The stop path already handles a target that loses membership, is disabled, or is deleted mid-session. Requiring membership at start avoids creating a session that immediately fails closed, but it also blocks an administrator from starting an impersonation to inspect a user whose tenant has been disabled.
-
-**Trade-offs.** Requiring membership is fail-fast and keeps the session from entering a state that cannot render tenant-scoped pages. Allowing start without membership preserves operational access for support and lets the existing `403` and stop handling manage the session, but it may present an error page or a partial shell to the administrator. A third option is a support mode that starts the session but restricts it to non-tenant views; that is a new capability, not a migration detail.
-
-**Decision required.** The start eligibility rule; the error surfaced when the target has no enabled tenant; and whether support access to a disabled-tenant user is a requirement.
-
-### I5 — Impersonation snapshot columns
-
-**Question.** Should new impersonation rows populate `admin_name` and `user_email`, and how are legacy rows treated?
-
-**Current assumption.** The [Actor resolution](#actor-resolution-and-impersonation) section names only `admin_user_id` and `user_id`.
-
-**Evidence.** `impersonation_logs` already stores `admin_name` and `user_email` as nullable snapshots alongside the foreign keys. The snapshots preserve readability if the referenced account is renamed or deleted. The migration copies administrator rows to new IDs, so legacy `admin_name` values remain valid for legacy rows but the new `admin_user_id` points at a different identifier space.
-
-**Trade-offs.** Populating the snapshots duplicates data but keeps the log readable after renames and deletions. Omitting them makes the log depend on joins that may fail after deletion. Backfilling legacy snapshots is unnecessary if the existing values are already present; the question is whether new rows and the migrated administrator rows follow the same rule.
-
-**Decision required.** Whether snapshots are mandatory for new rows; whether they are backfilled where missing; and whether the snapshots are part of the retention policy in I3.
-
-### I6 — Fresh-install handling of the legacy tables
-
-**Question.** On a fresh 6.0 install, should the baseline create empty `admins` and `admin_group` tables so the existing Security and Certificates migrations can reference `admins.id`, or should those migrations be changed to reference `users` only?
-
-**Current assumption.** The [Additive references](#additive-references) and [Module-owned schema](#module-owned-schema) sections keep the legacy tables inert for upgrades but do not state what a fresh install creates.
-
-**Evidence.** `admins` and `admin_group` are created by baseline migrations. The Security, Certificates, and `impersonation_logs` migrations declare foreign keys to `admins.id`. Module migrations are skipped when a module is disabled. On an upgrade the tables exist and the additive references work; on a fresh 6.0 install there is no legacy data, but the baseline migrations still run unless they are changed.
-
-**Trade-offs.** Keeping empty legacy tables is the smallest change, keeps all existing module migrations valid, and matches the inert-schema precedent, but leaves dead tables on every new appliance and keeps `admins.id` in the schema forever. Rewriting the affected module migrations to target `users` removes the dead schema but changes shipped migrations, needs a separate fresh-install path from the upgrade path, and must keep the upgrade path's additive references working. A hybrid — remove the baseline tables and add module migrations that create the unified references — has the same divergence cost.
-
-**Decision required.** What a fresh 6.0 install creates; whether the legacy tables are part of the 6.0 schema baseline; and how the fresh-install path is tested against the upgrade path.
-
-### I7 — Copied administrator email verification state
-
-**Question.** Should administrator rows copied into `users` receive an `email_verified_at` value?
-
-**Current assumption.** Not stated. The cutover copies password hashes, profile data, timestamps, and enabled state.
-
-**Evidence.** `users.email_verified_at` is nullable; `admins` has no equivalent column; the application has no administrator email-verification flow. Any future flow that gates on `email_verified_at` would treat copied administrators differently depending on the value chosen.
-
-**Trade-offs.** Leaving it null is conservative and does not assert a verification that never happened, but a future verified-only gate would block administrators. Setting it to the migration time asserts a verification the system did not perform. A third option is a dedicated `verified_at` only for tenant accounts, which changes the schema contract.
-
-**Decision required.** The value for copied rows; whether any current or planned flow reads `email_verified_at` for administrators; and whether the answer is recorded in the migration or left to the application.
 
 ## Decision log
 
@@ -297,6 +210,11 @@ D1–D5 settle the security model and the merge shape. The items below are not s
 | D3 | Discriminator | **`account_type` enum with hard separation.** | Unified panel, no dual-role requirement, a hard non-fillable invariant, and a reversible direction. Parity was explicitly rejected as a rationale; see [Discriminator decision](#discriminator-decision). |
 | D4 | Audit identity during impersonation | **Original administrator.** | Preserves supervisor accountability; the target is already recorded in `impersonation_logs`. |
 | D5 | Media authorization fix | **Independent security patch before the merge.** | `MediaAssetAuthorizationService` must enforce the effective actor's category permission and active enabled tenant. The patch and its regression tests can ship on 5.x. |
+| D6 | Session cutover (I1–I2) | **Use `panel` and require fresh sign-in for all users.** | The release can end 5.x sessions and impersonation. New Laravel session and remember-me identifiers provide the cutover boundary. |
+| D7 | Impersonation retention (I3, I5) | **Keep the log and its snapshots after either account is deleted.** | Nullable unified references preserve history and allow recovery to record stop when an account is missing. |
+| D8 | Start eligibility (I4) | **Require an enabled tenant target with an enabled tenant membership.** | The new session must have a valid tenant context at start. |
+| D9 | Fresh installs (I6) | **Create empty legacy tables through the existing baseline.** | Fresh installs and upgrades run the same additive migrations. |
+| D10 | Email verification (I7) | **Leave copied administrators’ `email_verified_at` null.** | 5.x recorded no verification for administrator email addresses. |
 
 ### Confirmed implementation defaults
 
