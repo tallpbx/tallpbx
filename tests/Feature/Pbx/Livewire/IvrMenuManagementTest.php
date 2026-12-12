@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Models\Tenant;
+use Database\Seeders\AdminSeeder;
 use Livewire\Livewire;
 use Modules\IvrMenus\Livewire\IvrMenusEdit;
 use Modules\IvrMenus\Livewire\IvrMenusList;
@@ -11,6 +12,27 @@ use Modules\IvrMenus\Models\IvrMenu;
 beforeEach(function () {
     $this->admin = grantAdminPermissions(permissions: ['ivr-menus.view', 'ivr-menus.create', 'ivr-menus.edit', 'ivr-menus.delete']);
     $this->tenant = Tenant::factory()->create();
+});
+
+it('serves all three IVR pages to authorized administrators and requires each route permission', function (): void {
+    $this->artisan('module:sync --only-local');
+    $this->seed(AdminSeeder::class);
+    $menu = IvrMenu::factory()->forTenant($this->tenant->id)->create();
+    $index = route('panel.ivr-menus.index');
+    $create = route('panel.ivr-menus.create');
+    $edit = route('panel.ivr-menus.edit', $menu->id);
+
+    $admin = grantAdminPermissions(permissions: ['ivr-menus.view', 'ivr-menus.create', 'ivr-menus.edit']);
+    $this->actingAs($admin, 'admin')->get($index)->assertOk()->assertSee('IVR Menus');
+    $this->get($create)->assertOk()->assertSee('Create IVR Menu');
+    $this->get($edit)->assertOk()->assertSee('Edit IVR Menu');
+
+    $viewer = grantAdminPermissions(permissions: ['ivr-menus.view']);
+    $this->actingAs($viewer, 'admin')->get($index)->assertOk();
+    $this->get($create)->assertForbidden();
+    $this->get($edit)->assertForbidden();
+
+    $this->actingAs(grantAdminPermissions(permissions: []), 'admin')->get($index)->assertForbidden();
 });
 
 it('renders the IVR menus list component', function () {

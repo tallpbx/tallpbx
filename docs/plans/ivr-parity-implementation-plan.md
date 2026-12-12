@@ -152,11 +152,11 @@ The focused routing and cache suite passed 262 tests. The XML hot-path smoke sui
 
 `app-modules/ivr-menus/src/Livewire/IvrMenusEdit.php`, `app-modules/ivr-menus/src/Livewire/Validation/IvrMenuValidation.php`, `app-modules/ivr-menus/resources/views/ivr-menus-edit.blade.php`, and module translations.
 
-- [ ] Add `IvrMenusEditorTest.php` and `IvrOptionsEditorTest.php`. Cover legacy hydration and numbering, collisions with extensions, feature codes, call flows, and menus, fallback validation, distinct prompt sources, omitted uploads, duplicate digit strings, absent or foreign targets, row removal and reordering, and which destinations support return. Verify option-only saves trigger the appropriate routing invalidation after commit. Use the repository's `AdminSeeder` setup for panel actors.
-- [ ] Run the two files and confirm the new behavior fails.
-- [ ] Inspect existing peer forms and use their DaisyUI sizes, semantic colors, tooltip/error treatments and loading feedback. Add the extension, timeout/retry controls, direct-dial toggle, ringback preset, CID prefix, exit/invalid/timeout selectors, and repeatable option rows. Use the design's preset values for both ringback variables. Enforce destination-specific input rules, supported DTMF lengths, valid prompt sources, and digit uniqueness against the persisted owner. An entry greeting must be playable on new saves.
-- [ ] Offer an enabled recording from the current tenant when the module is available, a private audio upload, or a host-approved FreeSWITCH sound/path for each prompt. Show its current source and keep it when the replacement is omitted. Add matching `en`, `es`, and `fr` translations with the form.
-- [ ] Re-run both tests and `tests/Feature/Architecture/TranslationParityTest.php`. Commit the form and its translations together.
+- [x] Add `IvrMenusEditorTest.php` and `IvrOptionsEditorTest.php`. Cover legacy hydration and numbering, collisions with extensions, feature codes, call flows, and menus, fallback validation, distinct prompt sources, omitted uploads, duplicate digit strings, absent or foreign targets, row removal and reordering, and which destinations support return. Verify option-only saves trigger the appropriate routing invalidation after commit. Use the repository's `AdminSeeder` setup for panel actors.
+- [x] Run the two files and confirm the new behavior fails.
+- [x] Inspect existing peer forms and use their DaisyUI sizes, semantic colors, tooltip/error treatments and loading feedback. Add the extension, timeout/retry controls, direct-dial toggle, ringback preset, CID prefix, exit/invalid/timeout selectors, and repeatable option rows. Use the design's preset values for both ringback variables. Enforce destination-specific input rules, supported DTMF lengths, valid prompt sources, and digit uniqueness against the persisted owner. An entry greeting must be playable on new saves.
+- [x] Offer an enabled recording from the current tenant when the module is available, a private audio upload, or a host-approved FreeSWITCH sound/path for each prompt. Show its current source and keep it when the replacement is omitted. Add matching `en`, `es`, and `fr` translations with the form.
+- [x] Re-run both tests and `tests/Feature/Architecture/TranslationParityTest.php`. Commit the form and its translations together.
 
 ### Task 6 — Show extension and deletion state in the list
 
@@ -164,10 +164,10 @@ The focused routing and cache suite passed 262 tests. The XML hot-path smoke sui
 
 `app-modules/ivr-menus/src/Livewire/IvrMenusList.php`, `app-modules/ivr-menus/resources/views/ivr-menus-list.blade.php`, and module translations.
 
-- [ ] Add `IvrMenusListTest.php` covering the extension column, a visible label for upgraded menus awaiting a number, option count, and removal of a deleted menu from subsequent XML lookups. Confirm post-commit routing invalidation and scheduling of any required switch reload.
-- [ ] Run the test and see the new assertions fail.
-- [ ] Add the extension column and translated state using standard badges and loading feedback. Send reload work after commit only where needed for dependent switch configuration. A new IVR lookup must reflect the deletion through database state and routing invalidation.
-- [ ] Re-run the list and translation tests. Commit the list UI and its translations together.
+- [x] Add `IvrMenusListTest.php` covering the extension column, a visible label for upgraded menus awaiting a number, option count, and removal of a deleted menu from subsequent XML lookups. Confirm post-commit routing invalidation and scheduling of any required switch reload.
+- [x] Run the test and see the new assertions fail.
+- [x] Add the extension column and translated state using standard badges and loading feedback. Send reload work after commit only where needed for dependent switch configuration. A new IVR lookup must reflect the deletion through database state and routing invalidation.
+- [x] Re-run the list and translation tests. Commit the list UI and its translations together.
 
 ### Task 7 — Prove the feature through live SIP calls
 
@@ -190,8 +190,8 @@ The focused routing and cache suite passed 262 tests. The XML hot-path smoke sui
 
 `docs/parity-comparison.md`, `CHANGELOG.md`, and the IVR administrator documentation referenced by the parity comparison.
 
-- [ ] Explain prompt reuse, dialable extensions, and the handling of upgraded menus and legacy aliases. Record `tpbx migrate` and any required operator mapping for previously raw IVR or named runtime destinations. Document in the parity row and changelog that a public IVR option can place a billable outbound call subject to the tenant's configured outbound rules. Base the parity row on live results and state the supported return behaviors precisely.
-- [ ] Run the project verification gate on the completed implementation. Run the full parallel suite once for the cross-subsystem change and follow the shared XML hot-path smoke check in `AGENTS.md`.
+- [x] Explain prompt reuse, dialable extensions, and the handling of upgraded menus and legacy aliases. Record `tpbx migrate` and any required operator mapping for previously raw IVR or named runtime destinations. Document in the parity row and changelog that a public IVR option can place a billable outbound call subject to the tenant's configured outbound rules. Base the parity row on live results and state the supported return behaviors precisely.
+- [x] Run the project verification gate on the completed implementation. Run the full parallel suite once for the cross-subsystem change and follow the shared XML hot-path smoke check in `AGENTS.md`.
 
 ```bash
 tpbx optimize:clear
@@ -202,4 +202,10 @@ tpbx app:test --smoke
 tpbx test --compact --parallel
 ```
 
-- [ ] Verify the three existing authorized IVR panel routes, check the recorded live verdicts from Task 7, and commit the evidence-backed documentation. Use the [release checklist](../release-checklist.md) when the change ships.
+- [x] Verify the three existing authorized IVR panel routes, check the recorded live verdicts from Task 7, and commit the evidence-backed documentation. Use the [release checklist](../release-checklist.md) when the change ships.
+
+**Verification results**
+
+The single full parallel run used `2710892` with the new panel route authorization test. It recorded 3,751 passes, eight failures, and one skip. The follow-up fixes addressed all eight failed checks. The focused run on `f1e2ad4` with the route test passed 337 tests, including those checks. The XML hot-path smoke run passed 271 tests. All three panel routes passed their HTTP authorization checks, and the Task 7 live verdicts were rechecked.
+
+The release gate still requires a passing full suite on the release commit.
