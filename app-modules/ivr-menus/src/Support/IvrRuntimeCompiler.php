@@ -98,9 +98,7 @@ class IvrRuntimeCompiler
             $options[] = $action + [
                 'id' => $option->id,
                 'digit' => $option->digit,
-                'returns' => $option->return_to_menu && in_array($kind, [
-                    IvrDestinationKind::Playback, IvrDestinationKind::Sound, IvrDestinationKind::Extension, IvrDestinationKind::RingGroup,
-                ], true),
+                'returns' => $option->return_to_menu && $kind->supportsReturn(),
             ];
         }
 
@@ -128,7 +126,7 @@ class IvrRuntimeCompiler
     private function fallback(IvrMenu $menu, ?string $kind, ?string $data): ?array
     {
         $kind = $kind === null ? null : IvrDestinationKind::tryFrom($kind);
-        if ($kind === null || in_array($kind, [IvrDestinationKind::Back, IvrDestinationKind::Top, IvrDestinationKind::Exit], true)) {
+        if ($kind === null || $kind->isNavigation()) {
             return null;
         }
 
@@ -144,7 +142,7 @@ class IvrRuntimeCompiler
     }
 
     /** Resolve a readable prompt to a path FreeSWITCH can play. */
-    private function playablePrompt(IvrMenu $menu, string $slot): ?string
+    public function playablePrompt(IvrMenu $menu, string $slot): ?string
     {
         $path = $this->prompts->resolvePath($menu, $slot);
         if ($path === null || preg_match('/[\x00-\x1f\x7f]/', $path)) {

@@ -22,7 +22,7 @@ use Throwable;
 /** Stores private prompt revisions and resolves the menu's selected prompt sources. */
 class IvrPromptService
 {
-    private const array Slots = [
+    public const array Slots = [
         'greeting' => ['greeting', MediaCategory::IvrGreeting],
         'short' => ['greet_short', MediaCategory::IvrShortGreeting],
         'invalid' => ['invalid_sound', MediaCategory::IvrInvalidPrompt],
@@ -70,15 +70,34 @@ class IvrPromptService
      *
      * @param  array<string, IvrMenuPrompt>  $pending
      * @param  array<string, string>|null  $recordings
+     * @param  array<string, string|null>  $replacements  Explicit changes to individual slots
      */
-    public function applySources(IvrMenu $menu, array $pending, ?array $recordings, bool $replaceRecordings): void
+    public function applySources(IvrMenu $menu, array $pending, ?array $recordings, bool $replaceRecordings, array $replacements = []): void
     {
         $selected = $replaceRecordings ? ($recordings ?? []) : ($menu->prompt_recordings ?? []);
         $privateSlotsToRetire = array_keys($pending);
 
+        foreach (array_keys($replacements) as $slot) {
+            $this->assertSlot($slot);
+        }
+
         foreach (self::Slots as $slot => [$field]) {
             if (isset($pending[$slot])) {
                 unset($selected[$slot]);
+            } elseif (array_key_exists($slot, $replacements)) {
+                $recording = $replacements[$slot];
+                if ($recording === null) {
+                    unset($selected[$slot]);
+                } else {
+                    $source = $this->recording($menu->tenant_id, $recording, lock: true);
+                    if ($source === null || $this->recordingPath($source) === null) {
+                        throw ValidationException::withMessages(['promptRecordings.'.$slot => __('admin.ivr_editor_recording_invalid')]);
+                    }
+
+                    $selected[$slot] = $recording;
+                }
+
+                $privateSlotsToRetire[] = $slot;
             } elseif ($replaceRecordings && isset($selected[$slot])) {
                 if ($this->recording($menu->tenant_id, $selected[$slot], lock: true) === null) {
                     throw ValidationException::withMessages(['prompt_recordings.'.$slot => 'Choose an enabled recording from this tenant.']);
@@ -97,7 +116,7 @@ class IvrPromptService
 
         if (isset($pending['greeting']) || isset($selected['greeting'])) {
             $this->retireLegacyGreeting($menu, clearManagedPath: true);
-        } elseif ($menu->isDirty('greeting')) {
+        } elseif (array_key_exists('greeting', $replacements) || $menu->isDirty('greeting')) {
             $this->retireLegacyGreeting($menu);
         }
 

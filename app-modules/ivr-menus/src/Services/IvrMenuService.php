@@ -96,9 +96,15 @@ class IvrMenuService implements ContextWideDialplanXmlContributor, IvrMenuServic
         $tenantId = (int) ($data['tenant_id'] ?? $menu->tenant_id);
         $replaceRecordings = array_key_exists('prompt_recordings', $data);
         $recordings = $data['prompt_recordings'] ?? null;
-        unset($data['prompt_recordings']);
+        $replacements = $data['prompt_replacements'] ?? [];
+        unset($data['prompt_recordings'], $data['prompt_replacements']);
 
-        Validator::make(['options' => $options, 'prompt_recordings' => $recordings, 'extension' => $data['extension'] ?? null], [
+        Validator::make([
+            'options' => $options,
+            'prompt_recordings' => $recordings,
+            'prompt_replacements' => $replacements,
+            'extension' => $data['extension'] ?? null,
+        ], [
             'options' => ['nullable', 'array', 'list'],
             'options.*.digit' => ['required', 'string', 'regex:/\A[0-9*#]{1,10}\z/', 'distinct:strict'],
             'options.*.action' => ['required', 'string', 'max:255'],
@@ -109,6 +115,8 @@ class IvrMenuService implements ContextWideDialplanXmlContributor, IvrMenuServic
             'options.*.enabled' => ['boolean'],
             'prompt_recordings' => ['nullable', 'array'],
             'prompt_recordings.*' => ['required', 'string', 'uuid'],
+            'prompt_replacements' => ['array:'.implode(',', array_keys(IvrPromptService::Slots))],
+            'prompt_replacements.*' => ['nullable', 'string', 'uuid'],
             'extension' => ['nullable', 'string', 'regex:/\A[0-9]{1,20}\z/'],
         ])->validate();
 
@@ -119,7 +127,7 @@ class IvrMenuService implements ContextWideDialplanXmlContributor, IvrMenuServic
         $pending = $this->prompts->stage($tenantId, $uploads);
 
         try {
-            return DB::transaction(function () use ($menu, $tenantId, $data, $options, $pending, $recordings, $replaceRecordings): IvrMenu {
+            return DB::transaction(function () use ($menu, $tenantId, $data, $options, $pending, $recordings, $replaceRecordings, $replacements): IvrMenu {
                 // Serialize reservations made by IVR writers, including aliases.
                 Tenant::query()->whereKey([$tenantId, $menu->tenant_id ?? $tenantId])->orderBy('id')->lockForUpdate()->get();
 
@@ -141,7 +149,7 @@ class IvrMenuService implements ContextWideDialplanXmlContributor, IvrMenuServic
                     $this->syncOptions($current, $options);
                 }
 
-                $this->prompts->applySources($current, $pending, $recordings, $replaceRecordings);
+                $this->prompts->applySources($current, $pending, $recordings, $replaceRecordings, $replacements);
                 if ($menu->exists || $current->isDirty()) {
                     $current->save();
                 }

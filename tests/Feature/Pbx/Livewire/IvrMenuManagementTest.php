@@ -110,12 +110,12 @@ it('renders the edit form with existing IVR menu data', function () {
         ->assertOk()
         ->assertSee('Edit IVR Menu')
         ->assertSet('name', 'Support IVR')
-        ->assertSet('greeting', 'Welcome to support')
+        ->assertSee('Welcome to support')
         ->assertSet('timeout', 20)
         ->assertSet('maxFailures', 5);
 });
 
-it('creates a new IVR menu', function () {
+it('requires a dialable number and greeting on the create form', function () {
     Livewire::actingAs($this->admin, 'admin')
         ->test(IvrMenusEdit::class)
         ->set('tenantId', $this->tenant->id)
@@ -124,16 +124,18 @@ it('creates a new IVR menu', function () {
         ->set('maxFailures', 3)
         ->set('digitLength', 0)
         ->call('save')
-        ->assertRedirect(route('panel.ivr-menus.index'));
+        ->assertHasErrors('extension')
+        ->set('extension', '2600')
+        ->call('save')
+        ->assertHasErrors('promptSources.greeting');
 
-    $this->assertDatabaseHas('ivr_menus', [
-        'name' => 'Sales IVR',
-        'greeting' => null,
-    ]);
+    $this->assertDatabaseMissing('ivr_menus', ['name' => 'Sales IVR']);
 });
 
 it('updates an existing IVR menu', function () {
-    $menu = IvrMenu::factory()->create(['name' => 'Old IVR', 'timeout' => 10]);
+    $menu = IvrMenu::factory()->create([
+        'name' => 'Old IVR', 'extension' => '2600', 'greeting' => 'silence_stream://100', 'timeout' => 10,
+    ]);
 
     Livewire::actingAs($this->admin, 'admin')
         ->test(IvrMenusEdit::class, ['menuUuid' => $menu->id])

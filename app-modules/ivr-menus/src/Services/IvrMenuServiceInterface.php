@@ -15,7 +15,7 @@ interface IvrMenuServiceInterface
     /**
      * Create a new IVR menu with the given data.
      *
-     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $data  Includes optional prompt_replacements keyed by slot. A UUID selects a recording and null applies the corresponding sound field.
      * @param  list<array<string, mixed>>  $options
      * @param  array<string, array{source_path: string, original_filename: string, mime_type: string}>  $promptUploads
      */
@@ -24,7 +24,7 @@ interface IvrMenuServiceInterface
     /**
      * Update an existing IVR menu.
      *
-     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $data  Includes optional prompt_replacements keyed by slot. Omitted slots retain their current source.
      * @param  list<array<string, mixed>>|null  $options
      * @param  array<string, array{source_path: string, original_filename: string, mime_type: string}>  $promptUploads
      */

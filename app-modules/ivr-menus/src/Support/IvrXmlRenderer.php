@@ -11,7 +11,9 @@ use Modules\IvrMenus\Models\IvrMenu;
 /** Renders the native menu and the tenant dialplan actions it can invoke. */
 class IvrXmlRenderer
 {
-    private const array Ringbacks = [
+    public const string CustomRingbackPattern = '~\Atone_stream://[0-9(),.%;= ]+\z~';
+
+    public const array Ringbacks = [
         'us-ring' => 'tone_stream://%(2000,4000,440,480)',
         'uk-ring' => 'tone_stream://%(400,200,400,450)',
         'fr-ring' => 'tone_stream://%(1500,3500,440)',
@@ -260,7 +262,7 @@ class IvrXmlRenderer
     private function presentation(XmlWriter $xml, IvrMenu $menu): void
     {
         $ringback = self::Ringbacks[$menu->ringback] ?? null;
-        if ($ringback === null && $menu->ringback !== null && preg_match('~\Atone_stream://[0-9(),.%;= ]+\z~', $menu->ringback)) {
+        if ($ringback === null && $menu->ringback !== null && preg_match(self::CustomRingbackPattern, $menu->ringback)) {
             $ringback = $menu->ringback;
         }
         if ($ringback !== null) {

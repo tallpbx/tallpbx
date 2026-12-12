@@ -19,4 +19,16 @@ enum IvrDestinationKind: string
     case Back = 'back';
     case Top = 'top';
     case Exit = 'exit';
+
+    /** Determine whether an option can keep or return the caller to this menu. */
+    public function supportsReturn(): bool
+    {
+        return in_array($this, [self::Extension, self::RingGroup, self::Playback, self::Sound], true);
+    }
+
+    /** Determine whether the destination only makes sense inside a native menu. */
+    public function isNavigation(): bool
+    {
+        return in_array($this, [self::Back, self::Top, self::Exit], true);
+    }
 }
