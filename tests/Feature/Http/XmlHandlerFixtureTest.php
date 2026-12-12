@@ -31,10 +31,11 @@ use Modules\Conferences\Models\Conference;
 use Modules\Dialplans\Models\Dialplan;
 use Modules\Dialplans\Models\DialplanDetail;
 use Modules\Emergency\Models\Emergency;
+use Modules\Extensions\Models\Extension;
 use Modules\FeatureCodes\Models\FeatureCode;
 use Modules\InboundRoutes\Models\InboundRoute;
 use Modules\IvrMenus\Models\IvrMenu;
-use Modules\IvrMenus\Models\IvrMenuOption;
+use Modules\IvrMenus\Services\IvrMenuService;
 use Modules\RingGroups\Models\RingGroup;
 use Modules\SipAccounts\Models\SipAccount;
 use Modules\SipProfiles\Models\SipProfile;
@@ -641,7 +642,7 @@ it('includes ring group XML with bridge destinations', function () {
     expect($xml)->toContain('Feature module dialplan contributions');
 });
 
-it('includes IVR menu XML with bind_digit_action', function () {
+it('includes the stable IVR announcement entry', function () {
     extract(createTenantWithDomain('ivr.example.com'));
     $context = app(DialplanContext::class)->internal((string) $tenant->id);
 
@@ -661,10 +662,10 @@ it('includes IVR menu XML with bind_digit_action', function () {
         'data' => 'INFO ivr hit',
     ]);
 
-    IvrMenu::factory()->create([
+    $menu = IvrMenu::factory()->create([
         'tenant_id' => $tenant->id,
         'name' => 'main_menu',
-        'greeting' => 'welcome.wav',
+        'greeting' => 'silence_stream://250',
         'timeout' => 3,
         'max_failures' => 3,
         'digit_length' => 1,
@@ -681,9 +682,9 @@ it('includes IVR menu XML with bind_digit_action', function () {
     $xml = $response->content();
     assertValidFreeswitchXml($xml);
 
-    expect($xml)->toContain('ivr_main_menu');
+    expect($xml)->toContain($menu->entryName(), 'main_menu');
     expect($xml)->toContain('playback');
-    expect($xml)->toContain('welcome.wav');
+    expect($xml)->toContain('silence_stream://250');
 });
 
 it('includes voicemail XML with the voicemail application', function () {
@@ -1553,37 +1554,100 @@ it('includes time condition XML with time-based routing', function () {
 
 // ─── Phase 6: Configuration File Generators ──────────────────────
 
-it('serves ivr.conf with tenant IVR menu entries', function () {
-    extract(createTenantWithDomain('ivr-config.example.com'));
+it('serves only the scoped native IVR root and reachable interactive submenus', function () {
+    $a = createTenantWithDomain('shared-ivr.example.test');
+    $b = createTenantWithDomain('shared-ivr.example.test');
+    $root = IvrMenu::factory()->forTenant($a['tenant']->id)->create(['name' => 'Shared menu']);
+    $foreign = IvrMenu::factory()->forTenant($b['tenant']->id)->create(['name' => 'Shared menu']);
+    $sub = IvrMenu::factory()->forTenant($a['tenant']->id)->create();
+    $announcement = IvrMenu::factory()->forTenant($a['tenant']->id)->create();
+    $disabled = IvrMenu::factory()->forTenant($a['tenant']->id)->create(['enabled' => false]);
+    $unrelated = IvrMenu::factory()->forTenant($a['tenant']->id)->create();
+    foreach (['1' => $sub, '2' => $foreign, '3' => $disabled, '4' => $announcement] as $digit => $target) {
+        $root->options()->create(['digit' => (string) $digit, 'action' => 'submenu', 'action_data' => $target->id]);
+    }
+    $root->options()->create(['digit' => '5', 'action' => 'extension', 'action_data' => 'missing']);
+    $sub->options()->create(['digit' => '1', 'action' => 'submenu', 'action_data' => $root->id]);
+    $sub->options()->create(['digit' => '#', 'action' => 'top']);
+    $unrelated->options()->create(['digit' => '0', 'action' => 'exit']);
+    $foreign->options()->create(['digit' => '0', 'action' => 'exit']);
 
-    $menu = IvrMenu::factory()->create([
-        'tenant_id' => $tenant->id,
-        'name' => 'main_menu',
-        'greeting' => '/sounds/welcome.wav',
-        'enabled' => true,
-    ]);
-    IvrMenuOption::factory()->create([
-        'ivr_menu_id' => $menu->id,
-        'digit' => '1',
-        'action' => 'transfer',
-        'action_data' => '1000 XML default',
-        'enabled' => true,
-    ]);
-
-    $response = $this->get('/api/v1/xml-handler?'.fsConfigurationQuery([
+    $context = app(DialplanContext::class)->internal((string) $a['tenant']->id);
+    $query = [
         'key_value' => 'ivr.conf',
-        'domain' => $domain->domain,
-    ]));
+        'domain' => $a['domain']->domain,
+        'Caller-Context' => $context,
+        'Menu-Name' => $root->runtimeName(),
+        'variable_tenant_id' => (string) $a['tenant']->id,
+    ];
+    $get = $this->get('/api/v1/xml-handler?'.fsConfigurationQuery($query))->assertOk()->content();
+    parse_str(fsConfigurationQuery($query), $post);
+    $this->post('/api/v1/xml-handler', $post)->assertOk()->assertContent($get);
+    assertValidFreeswitchXml($get);
+    $xml = simplexml_load_string($get);
+    $menus = $xml->section->configuration->menus->menu;
 
-    $response->assertOk();
-    $xml = $response->content();
-    assertValidFreeswitchXml($xml);
+    expect(array_map(fn (SimpleXMLElement $menu) => (string) $menu['name'], iterator_to_array($menus, false)))
+        ->toBe([$root->runtimeName(), $sub->runtimeName()])
+        ->and((string) $menus[0]->entry[0]['action'])->toBe('menu-sub')
+        ->and((string) $menus[0]->entry[0]['param'])->toBe($sub->runtimeName())
+        ->and((string) $menus[0]->entry[1]['action'])->toBe('menu-exec-app')
+        ->and((string) $menus[0]->entry[1]['digits'])->toBe('4')
+        ->and($get)->not->toContain('${');
 
-    expect($xml)->toContain('ivr.conf')
-        ->toContain('<menu name="main_menu"')
-        ->toContain('greet-long="/sounds/welcome.wav"')
-        ->toContain('action="menu-exec-app"')
-        ->toContain('digits="1"');
+    foreach ([
+        ['Caller-Context' => 'public'],
+        ['Caller-Context' => app(DialplanContext::class)->internal((string) $b['tenant']->id), 'variable_tenant_id' => (string) $b['tenant']->id],
+        ['variable_tenant_id' => (string) $b['tenant']->id],
+        ['variable_tallpbx_ivr_tenant' => (string) $b['tenant']->id],
+        ['Menu-Name' => $disabled->runtimeName()],
+        ['Menu-Name' => $foreign->runtimeName()],
+    ] as $change) {
+        $this->post('/api/v1/xml-handler', $change + $post)->assertOk()->assertDontSee('<menu name=', false);
+    }
+
+    unset($post['Caller-Context']);
+    $this->post('/api/v1/xml-handler', $post)->assertOk()->assertDontSee('<menu name=', false);
+});
+
+it('collects shorter direct-dial numbers at the inter-digit timeout and gives literal options precedence', function () {
+    $owner = createTenantWithDomain();
+    $foreign = createTenantWithDomain('foreign-direct.example.test');
+    foreach ([[$owner, '21', true], [$owner, '22', true], [$owner, '2200', true], [$owner, '23', false], [$foreign, '24', true]] as [$scope, $number, $enabled]) {
+        $extension = Extension::factory()->create(['tenant_id' => $scope['tenant']->id, 'extension_number' => $number, 'enabled' => $enabled]);
+        SipAccount::factory()->domainUsername($number === '22' ? 'desk22' : $number, $scope['domain']->id)->create([
+            'tenant_id' => $scope['tenant']->id, 'extension_id' => $extension->id, 'enabled' => true,
+        ]);
+    }
+    Extension::factory()->create(['tenant_id' => $owner['tenant']->id, 'extension_number' => '25', 'enabled' => true]);
+    $menu = IvrMenu::factory()->forTenant($owner['tenant']->id)->create(['direct_dial' => true, 'digit_length' => 1, 'inter_digit_timeout' => 1]);
+    $menu->options()->create(['digit' => '21', 'action' => 'exit']);
+    $menu->options()->create(['digit' => '*', 'action' => 'top']);
+    $context = app(DialplanContext::class)->internal((string) $owner['tenant']->id);
+
+    $xml = simplexml_load_string($this->get('/api/v1/xml-handler?'.fsConfigurationQuery([
+        'key_value' => 'ivr.conf', 'Caller-Context' => $context, 'Menu-Name' => $menu->runtimeName(),
+    ]))->assertOk()->content());
+    $configuration = $xml->section->configuration->menus->menu;
+    $entries = [];
+    foreach ($configuration->entry as $entry) {
+        expect($entries)->not->toHaveKey((string) $entry['digits']);
+        $entries[(string) $entry['digits']] = [(string) $entry['action'], (string) $entry['param']];
+    }
+
+    expect((string) $configuration['digit-len'])->toBe('4')
+        ->and((string) $configuration['inter-digit-timeout'])->toBe('1000')
+        ->and($entries)->toBe([
+            '*' => ['menu-top', ''],
+            '21' => ['menu-exit', ''],
+            '22' => ['menu-exec-app', 'transfer ivr_action_'.$menu->id.'_direct_22 XML '.$context],
+            '2200' => ['menu-exec-app', 'transfer ivr_action_'.$menu->id.'_direct_2200 XML '.$context],
+        ]);
+
+    $dialplan = app(IvrMenuService::class)->generateDialplanXml($owner['tenant']->id, $context, '');
+    $fragment = simplexml_load_string('<context>'.$dialplan.'</context>');
+    $bridge = $fragment->xpath('./extension[@name="ivr_action_'.$menu->id.'_direct_22"]/condition/action[@application="bridge"]')[0];
+    expect((string) $bridge['data'])->toBe('[tenant_id='.$owner['tenant']->id.']${sofia_contact(desk22@'.$owner['domain']->domain.')}');
 });
 
 it('serves conference.conf with tenant conference profiles', function () {

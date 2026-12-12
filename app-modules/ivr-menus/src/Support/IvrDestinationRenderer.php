@@ -111,6 +111,23 @@ class IvrDestinationRenderer
         return $this->action('bridge', $this->extensionLeg($accounts, $tenantId));
     }
 
+    /** @return array<int|string, string> keyed by extension number */
+    public function directDialLegs(int $tenantId): array
+    {
+        $extensions = Extension::withoutGlobalScope('tenant')->where('tenant_id', $tenantId)
+            ->where('enabled', true)->orderBy('extension_number')->pluck('extension_number', 'id');
+        $accounts = $this->accounts($tenantId, $extensions->keys()->all())->groupBy('extension_id');
+        $numbers = [];
+
+        foreach ($extensions as $id => $number) {
+            if (preg_match('/\A[0-9]{1,20}\z/', $number) && ($leg = $this->extensionLeg($accounts->get($id, []), $tenantId)) !== null) {
+                $numbers[$number] = $leg;
+            }
+        }
+
+        return $numbers;
+    }
+
     /** @return array{application: string, data: string}|null */
     private function ringGroup(string $id, int $tenantId): ?array
     {

@@ -255,6 +255,8 @@ it('generates call flow XML with transfer action', function () {
     $tenant = Tenant::factory()->create();
     $service = app(CallFlowService::class);
 
+    $menu = IvrMenu::factory()->forTenant($tenant->id)->create(['name' => 'Renamed', 'legacy_name' => 'main_menu']);
+
     CallFlow::factory()->create([
         'tenant_id' => $tenant->id,
         'name' => 'sales_flow',
@@ -264,14 +266,11 @@ it('generates call flow XML with transfer action', function () {
         'enabled' => true,
     ]);
 
-    $xml = $service->generateDialplanXml($tenant->id, "tenant_{$tenant->id}_internal", '');
-
-    expect($xml)
-        ->toContain('callflow_sales_flow')
-        ->toContain('destination_number')
-        ->toContain('^6000$')
-        ->toContain('application="transfer"')
-        ->toContain('main_menu');
+    foreach (['public', 'internal'] as $scope) {
+        expect($service->generateDialplanXml($tenant->id, "tenant_{$tenant->id}_{$scope}", ''))
+            ->toContain('callflow_sales_flow', 'destination_number', '^6000$', 'application="transfer"')
+            ->toContain($menu->entryName().' XML tenant_'.$tenant->id.'_internal');
+    }
 });
 
 it('excludes disabled call flows from XML', function () {
@@ -676,10 +675,10 @@ it('generates IVR menu XML with greeting playback', function () {
     $tenant = Tenant::factory()->create();
     $service = app(IvrMenuService::class);
 
-    IvrMenu::factory()->create([
+    $menu = IvrMenu::factory()->create([
         'tenant_id' => $tenant->id,
         'name' => 'main_menu',
-        'greeting' => 'welcome.wav',
+        'greeting' => 'silence_stream://250',
         'timeout' => 3,
         'max_failures' => 3,
         'digit_length' => 1,
@@ -689,10 +688,10 @@ it('generates IVR menu XML with greeting playback', function () {
     $xml = $service->generateDialplanXml($tenant->id, "tenant_{$tenant->id}_internal", '');
 
     expect($xml)
-        ->toContain('ivr_main_menu')
+        ->toContain($menu->entryName())
         ->toContain('application="answer"')
         ->toContain('playback')
-        ->toContain('welcome.wav');
+        ->toContain('silence_stream://250');
 });
 
 it('excludes disabled IVR menus from XML', function () {

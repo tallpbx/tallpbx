@@ -180,51 +180,37 @@ describe('pbx feature media xml validation', function (): void {
             ->assertSee('name="timeout" value="45"', false);
     });
 
-    it('serves announcement playback through IVR dialplan and configuration XML', function (): void {
+    it('invokes native IVR and returns a concrete action in its scoped configuration', function (): void {
         [$tenant, $domain] = featureMediaTenantWithDomain('announcement-validation.example.com');
-
-        $menu = IvrMenu::factory()->create([
-            'tenant_id' => $tenant->id,
-            'name' => 'main_announcement',
-            'greeting' => '/var/lib/freeswitch/recordings/welcome.wav',
-            'digit_length' => 1,
-            'timeout' => 5,
-            'max_failures' => 3,
-            'enabled' => true,
+        $menu = IvrMenu::factory()->forTenant($tenant->id)->create(['extension' => '2600', 'greeting' => 'silence_stream://250']);
+        $option = IvrMenuOption::factory()->for($menu, 'ivrMenu')->create([
+            'digit' => '1', 'action' => 'external', 'action_data' => '16045550123',
         ]);
-
-        IvrMenuOption::factory()->create([
-            'ivr_menu_id' => $menu->id,
-            'digit' => '1',
-            'action' => 'playback',
-            'action_data' => '/var/lib/freeswitch/recordings/hours.wav',
-            'enabled' => true,
-        ]);
-
         $internalContext = app(DialplanContext::class)->internal((string) $tenant->id);
 
-        featureMediaDialplanXml($internalContext, 'main_announcement')
+        featureMediaDialplanXml($internalContext, '2600')
             ->assertOk()
-            ->assertSee('<extension name="ivr_main_announcement">', false)
-            ->assertSee('application="playback" data="/var/lib/freeswitch/recordings/welcome.wav"', false)
-            ->assertSee('application="bind_digit_action" data="1~~playback~~/var/lib/freeswitch/recordings/hours.wav"', false)
-            ->assertSee('application="read"', false);
+            ->assertSee('<extension name="'.$menu->entryName().'">', false)
+            ->assertSee('application="ivr" data="'.$menu->runtimeName().'"', false)
+            ->assertSee('application="transfer" data="16045550123 XML '.$internalContext.'"', false)
+            ->assertDontSee('application="bind_digit_action"', false);
 
-        featureMediaConfigurationXml('ivr.conf', $domain->domain)
-            ->assertOk()
-            ->assertSee('<configuration name="ivr.conf"', false)
-            ->assertSee('<menu name="main_announcement"', false)
-            ->assertSee('greet-long="/var/lib/freeswitch/recordings/welcome.wav"', false)
-            ->assertSee('param="playback /var/lib/freeswitch/recordings/hours.wav"', false);
+        featureMediaConfigurationXml('ivr.conf', $domain->domain, [
+            'Caller-Context' => $internalContext,
+            'Menu-Name' => $menu->runtimeName(),
+        ])->assertOk()
+            ->assertSee('<menu name="'.$menu->runtimeName().'"', false)
+            ->assertSee('greet-long="silence_stream://250"', false)
+            ->assertSee('param="transfer ivr_action_'.$menu->id.'_'.$option->id.' XML '.$internalContext.'"', false);
     });
 
     it('serves announcement-only IVR dialplan XML without waiting for digit input', function (): void {
         [$tenant] = featureMediaTenantWithDomain('announcement-only-validation.example.com');
 
-        IvrMenu::factory()->create([
+        $menu = IvrMenu::factory()->create([
             'tenant_id' => $tenant->id,
             'name' => 'load_test_announcement',
-            'greeting' => '/var/lib/freeswitch/sounds/en/us/callie/ivr/8000/ivr-thank_you_for_calling.wav',
+            'greeting' => 'silence_stream://250',
             'digit_length' => 1,
             'timeout' => 3,
             'max_failures' => 1,
@@ -235,9 +221,9 @@ describe('pbx feature media xml validation', function (): void {
 
         featureMediaDialplanXml($internalContext, 'load_test_announcement')
             ->assertOk()
-            ->assertSee('<extension name="ivr_load_test_announcement">', false)
+            ->assertSee('<extension name="'.$menu->entryName().'">', false)
             ->assertSee('application="answer"', false)
-            ->assertSee('application="playback" data="/var/lib/freeswitch/sounds/en/us/callie/ivr/8000/ivr-thank_you_for_calling.wav"', false)
+            ->assertSee('application="playback" data="silence_stream://250"', false)
             ->assertSee('application="hangup" data="NORMAL_CLEARING"', false)
             ->assertDontSee('application="sleep" data="1000"', false)
             ->assertDontSee('application="read"', false)
@@ -304,12 +290,12 @@ function featureMediaDialplanXml(string $context, string $destination): TestResp
 /**
  * Request the configuration XML section for a configuration key and domain.
  */
-function featureMediaConfigurationXml(string $configuration, string $domain): TestResponse
+function featureMediaConfigurationXml(string $configuration, string $domain, array $parameters = []): TestResponse
 {
     return get('/api/v1/xml-handler?'.http_build_query([
         'section' => 'configuration',
         'key_name' => 'name',
         'key_value' => $configuration,
         'domain' => $domain,
-    ]));
+    ] + $parameters));
 }

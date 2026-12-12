@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Xml;
 
 use App\Models\TenantDomain;
+use App\Services\ModuleState;
 use App\Services\TenantManager;
 use App\Support\AclConfigurationCache;
 use App\Support\Concerns\EscapesXml;
@@ -13,8 +14,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Modules\Acl\Models\AccessControl;
 use Modules\CallCenters\Models\Queue;
 use Modules\Conferences\Models\Conference;
-use Modules\FileStores\Services\MediaStorageServiceInterface;
-use Modules\IvrMenus\Models\IvrMenu;
+use Modules\IvrMenus\Support\IvrXmlRenderer;
 use Modules\SipProfiles\Models\SipProfile;
 use Modules\SipProfiles\Services\SipProfileServiceInterface;
 
@@ -32,7 +32,8 @@ class SofiaConfigXmlBuilder
     public function __construct(
         private readonly TenantManager $tenantManager,
         private readonly SipProfileServiceInterface $sipProfileService,
-        private readonly MediaStorageServiceInterface $mediaStorage,
+        private readonly IvrXmlRenderer $ivr,
+        private readonly ModuleState $modules,
     ) {}
 
     /**
@@ -52,7 +53,7 @@ class SofiaConfigXmlBuilder
             'sofia.conf', 'sofia_global_settings' => $this->buildSofiaConfigurationXml(
                 $includeAllTenantConfiguration || $this->tenantManager->getTenantId() === null,
             ),
-            'ivr.conf' => $this->buildIvrConfigurationXml($includeAllTenantConfiguration),
+            'ivr.conf' => $this->buildIvrConfigurationXml(null, ''),
             'conference.conf' => $this->buildConferenceConfigurationXml($includeAllTenantConfiguration, $conferenceName),
             'callcenter.conf' => $this->buildCallCenterConfigurationXml($includeAllTenantConfiguration),
             'voicemail.conf' => $this->buildVoicemailConfigurationXml(),
@@ -320,94 +321,10 @@ class SofiaConfigXmlBuilder
             ->implode("\n")."\n";
     }
 
-    /**
-     * Build IVR configuration XML from tenant IVR menu data.
-     *
-     * Each enabled IVR menu becomes a FreeSWITCH <menu> entry with
-     * greeting, digit length, timeout, max failures, and digit-action
-     * bindings from the menu's options.
-     */
-    private function buildIvrConfigurationXml(bool $includeAllMenus = false): string
+    /** Render only the scoped native IVR tree for this invocation. */
+    public function buildIvrConfigurationXml(?int $tenantId, string $menuName): string
     {
-        $tenantId = $this->tenantManager->getTenantId();
-
-        $xml = '<?xml version="1.0" encoding="UTF-8"?>'."\n";
-        $xml .= '<document type="freeswitch/xml">'."\n";
-        $xml .= '  <section name="configuration">'."\n";
-        $xml .= '    <configuration name="ivr.conf" description="IVR menus">'."\n";
-        $xml .= '      <menus>'."\n";
-
-        /** @var Collection<int, IvrMenu> $menus */
-        $menus = IvrMenu::withoutGlobalScope('tenant')
-            ->when($tenantId !== null, fn ($query) => $query->where('tenant_id', $tenantId))
-            // Fail closed: with no tenant context and no include-all flag, no menus are served.
-            ->when($tenantId === null && ! $includeAllMenus, fn ($query) => $query->whereRaw('1 = 0'))
-            ->where('enabled', true)
-            ->with(['options', 'mediaAsset'])
-            ->orderBy('name')
-            ->get();
-
-        foreach ($menus as $menu) {
-            $safeName = $this->escapeXml($menu->name);
-            $greeting = $this->managedGreetingPath($menu->mediaAsset?->id, $menu->greeting);
-            $digitLen = $menu->digit_length > 0 ? $menu->digit_length : 1;
-            // FreeSWITCH expects the IVR menu timeout in milliseconds.
-            $timeout = ($menu->timeout > 0 ? $menu->timeout : 10) * 1000;
-            $maxFailures = $menu->max_failures > 0 ? $menu->max_failures : 3;
-
-            $xml .= '        <menu name="'.$safeName.'"';
-            $xml .= ' greet-long="'.$this->escapeXml($greeting).'"';
-            $xml .= ' digit-len="'.$digitLen.'"';
-            $xml .= ' timeout="'.$timeout.'"';
-            $xml .= ' max-failures="'.$maxFailures.'">'."\n";
-
-            foreach ($menu->options as $option) {
-                if (! $option->enabled) {
-                    continue;
-                }
-
-                $safeDigit = $this->escapeXml($option->digit);
-                $safeAction = $this->escapeXml($option->action);
-                $safeData = $option->action_data !== null
-                    ? $this->escapeXml($option->action_data)
-                    : '';
-
-                $xml .= '          <entry action="menu-exec-app"';
-                $xml .= ' digits="'.$safeDigit.'"';
-                $xml .= ' param="'.$safeAction;
-                if ($safeData !== '') {
-                    $xml .= ' '.$safeData;
-                }
-                $xml .= '"/>'."\n";
-            }
-
-            $xml .= '        </menu>'."\n";
-        }
-
-        if ($menus->isEmpty()) {
-            $xml .= '        <!-- No enabled IVR menus for this tenant. -->'."\n";
-        }
-
-        $xml .= '      </menus>'."\n";
-        $xml .= '    </configuration>'."\n";
-        $xml .= '  </section>'."\n";
-        $xml .= '</document>';
-
-        return $xml;
-    }
-
-    /** Resolve a local managed greeting and omit missing media from FreeSWITCH XML. */
-    private function managedGreetingPath(?string $mediaAssetId, ?string $legacyPath): string
-    {
-        if ($mediaAssetId !== null) {
-            try {
-                return $this->mediaStorage->resolveLocalPath($mediaAssetId) ?? '';
-            } catch (\RuntimeException) {
-                return '';
-            }
-        }
-
-        return $legacyPath ?? '';
+        return $this->ivr->configuration($this->modules->isEnabled('ivr-menus') ? $tenantId : null, $menuName);
     }
 
     /**

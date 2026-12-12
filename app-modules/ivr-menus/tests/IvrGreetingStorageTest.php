@@ -3,7 +3,10 @@
 declare(strict_types=1);
 
 use App\Models\Tenant;
+use App\Services\DialplanContext;
 use App\Services\TenantManager;
+use App\Services\Xml\DialplanXmlBuilder;
+use App\Services\Xml\SofiaConfigXmlBuilder;
 use Database\Seeders\LocalMediaFileStoreSeeder;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
@@ -249,6 +252,56 @@ it('shares an enabled same-tenant recording and never falls back when it becomes
 
     $recording->delete();
     expect($prompts->resolvePath($second, 'greeting'))->toBeNull();
+});
+
+it('invalidates cached native IVR entry XML after the selected recording is disabled', function (): void {
+    config()->set('freeswitch.xml_handler.dialplan_cache_store', 'array');
+    config()->set('freeswitch.xml_handler.dialplan_cache_ttl', 120);
+    config()->set('freeswitch.xml_handler.dialplan_contributor_cache_ttl', 120);
+    $recording = Recording::factory()->create(['tenant_id' => $this->tenant->id, 'enabled' => true]);
+    $upload = ivrPromptUpload($this->mediaRoot, 'route-recording');
+    app(MediaStorageServiceInterface::class)->storeLocal(
+        $recording, MediaCategory::Recording, $upload['source_path'], $upload['original_filename'], $upload['mime_type'],
+    );
+    $menu = app(IvrMenuServiceInterface::class)->create(
+        ['tenant_id' => $this->tenant->id, 'name' => 'Recordings', 'greeting' => 'silence_stream://250'],
+        [['digit' => '1', 'action' => 'playback', 'action_data' => $recording->id, 'return_to_menu' => true]],
+    );
+    $context = app(DialplanContext::class)->internal((string) $this->tenant->id);
+    $dialplan = app(DialplanXmlBuilder::class);
+    expect($dialplan->buildCachedDialplanXml($context, $menu->name, ''))
+        ->toContain('application="ivr" data="'.$menu->runtimeName().'"');
+    expect(app(SofiaConfigXmlBuilder::class)->buildIvrConfigurationXml($this->tenant->id, $menu->runtimeName()))
+        ->toContain('action="menu-play-sound"');
+
+    $recording->update(['enabled' => false]);
+
+    expect($dialplan->buildCachedDialplanXml($context, $menu->name, ''))
+        ->not->toContain('application="ivr"')
+        ->toContain('application="playback" data="silence_stream://250"');
+});
+
+it('retires legacy greeting media superseded before the native reader was enabled', function (): void {
+    Bus::fake([CleanUpIvrMenuPrompt::class]);
+    $menus = app(IvrMenuServiceInterface::class);
+    $menu = $menus->create(
+        ['tenant_id' => $this->tenant->id, 'name' => 'Existing'],
+        [],
+        ['greeting' => ivrPromptUpload($this->mediaRoot, 'new-greeting')],
+    );
+    $upload = ivrPromptUpload($this->mediaRoot, 'superseded');
+    $media = app(MediaStorageServiceInterface::class);
+    $asset = $media->storeLocal($menu, MediaCategory::IvrGreeting, $upload['source_path'], $upload['original_filename'], $upload['mime_type']);
+    $oldPath = $media->resolveLocalPath($asset->id);
+    $menu->update(['greeting' => $oldPath]);
+
+    app(IvrPromptService::class)->reconcile();
+
+    expect($menu->refresh()->greeting)->toBeNull()
+        ->and($menu->mediaAsset)->toBeNull()
+        ->and($asset->refresh()->status)->toBe(MediaAssetStatus::Available)
+        ->and(is_file($oldPath))->toBeTrue()
+        ->and(File::get(app(IvrPromptService::class)->resolvePath($menu, 'greeting')))->toBe('new-greeting');
 });
 
 /** @return array{source_path: string, original_filename: string, mime_type: string} */

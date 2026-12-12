@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Modules\CallCenters\Models\Queue;
 use Modules\Dialplans\Models\Dialplan;
 use Modules\Extensions\Models\Extension;
+use Modules\FileStores\Models\MediaAsset;
 use Modules\IvrMenus\Models\IvrMenu;
 use Modules\RingGroups\Models\RingGroup;
 use Modules\SipAccounts\Models\SipAccount;
@@ -40,6 +41,12 @@ class RoutingCacheObserver implements ShouldHandleEventsAfterCommit
     public function saved(Model $model): void
     {
         $this->invalidate($model);
+
+        // Eloquent has already synced the original attributes when an after-commit handler runs.
+        $previousTenantId = (int) ($model->getPrevious()['tenant_id'] ?? 0);
+        if ($previousTenantId > 0 && $previousTenantId !== (int) $model->getAttribute('tenant_id')) {
+            RoutingCacheVersion::bump($previousTenantId);
+        }
     }
 
     /**
@@ -63,18 +70,14 @@ class RoutingCacheObserver implements ShouldHandleEventsAfterCommit
      */
     protected function invalidate(Model $model): void
     {
+        if ($model instanceof MediaAsset && ! in_array($model->owner_type, ['ivr-menu', 'ivr-menu-prompt', 'recording'], true)) {
+            return;
+        }
+
         $tenantId = $this->resolveTenantId($model);
 
         if ($tenantId !== null && $tenantId > 0) {
             RoutingCacheVersion::bump($tenantId);
-        }
-
-        // If the tenant_id itself changed on update, invalidate the original tenant as well
-        if ($model->isDirty('tenant_id') && $model->getOriginal('tenant_id')) {
-            $originalTenantId = (int) $model->getOriginal('tenant_id');
-            if ($originalTenantId > 0 && $originalTenantId !== $tenantId) {
-                RoutingCacheVersion::bump($originalTenantId);
-            }
         }
 
         // The tenant revision cannot cover an ownership change: the cached

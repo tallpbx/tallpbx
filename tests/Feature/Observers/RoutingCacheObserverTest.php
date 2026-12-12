@@ -162,6 +162,24 @@ it('bumps both tenants when a model is reassigned to another tenant', function (
         ->and(RoutingCacheVersion::get((int) $tenant2->id))->toBe($v2 + 1);
 });
 
+it('invalidates both IVR tenant routes after the ownership transaction commits', function (): void {
+    $oldTenant = Tenant::factory()->create();
+    $newTenant = Tenant::factory()->create();
+    $menu = IvrMenu::factory()->forTenant($oldTenant->id)->create();
+    $oldRevision = RoutingCacheVersion::get($oldTenant->id);
+    $newRevision = RoutingCacheVersion::get($newTenant->id);
+
+    DB::transaction(function () use ($menu, $oldTenant, $newTenant, $oldRevision, $newRevision): void {
+        $menu->update(['tenant_id' => $newTenant->id]);
+
+        expect(RoutingCacheVersion::get($oldTenant->id))->toBe($oldRevision)
+            ->and(RoutingCacheVersion::get($newTenant->id))->toBe($newRevision);
+    });
+
+    expect(RoutingCacheVersion::get($oldTenant->id))->toBe($oldRevision + 1)
+        ->and(RoutingCacheVersion::get($newTenant->id))->toBe($newRevision + 1);
+});
+
 it('immediately invalidates cached dialplan XML when an extension is updated', function (): void {
     config([
         'freeswitch.xml_handler.auth' => false,

@@ -109,9 +109,11 @@ it('resolves an external destination through the full dialplan path', function (
 
 it('resolves an ivr destination through the full dialplan path', function (): void {
     $tenant = destinationIntegrationTenant();
-    IvrMenu::factory()->create([
+    $menu = IvrMenu::factory()->create([
         'tenant_id' => $tenant->id,
-        'name' => 'main_menu',
+        'name' => 'Renamed menu',
+        'legacy_name' => 'main_menu',
+        'extension' => '2600',
         'enabled' => true,
     ]);
     destinationIntegrationRoute([
@@ -125,8 +127,19 @@ it('resolves an ivr destination through the full dialplan path', function (): vo
         ->assertOk()
         ->assertSee('ivr_did', false)
         ->assertSee('application="transfer"', false)
-        ->assertSee('data="main_menu XML main_menu"', false)
+        ->assertSee('data="ivr_entry_'.$menu->id.' XML tenant_'.$tenant->id.'_internal"', false)
         ->assertDontSee('NO_ROUTE_DESTINATION');
+
+    $menu->update(['extension' => '2700']);
+    $contexts = app(DialplanContext::class);
+    destinationIntegrationDialplan($contexts->public((string) $tenant->id), '8005551212')
+        ->assertOk()
+        ->assertSee('data="'.$menu->entryName().' XML '.$contexts->internal((string) $tenant->id).'"', false);
+    $dialplan = simplexml_load_string(destinationIntegrationDialplan($contexts->internal((string) $tenant->id), '2700')->assertOk()->content());
+    $pattern = (string) $dialplan->xpath('//extension[@name="'.$menu->entryName().'"]/condition')[0]['expression'];
+    expect(preg_match('~'.$pattern.'~', '2700'))->toBe(1)
+        ->and(preg_match('~'.$pattern.'~', '2600'))->toBe(0)
+        ->and(preg_match('~'.$pattern.'~', 'main_menu'))->toBe(1);
 });
 
 it('resolves a voicemail destination through the full dialplan path', function (): void {

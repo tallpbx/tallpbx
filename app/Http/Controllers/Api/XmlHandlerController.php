@@ -321,6 +321,11 @@ class XmlHandlerController extends Controller
     {
         $keyName = $request->input('key_name', '');
         $keyValue = $request->input('key_value', '');
+
+        if (($keyName === 'name' && $keyValue === 'ivr.conf') || $keyName === 'ivr.conf') {
+            return $this->handleIvrConfiguration($request);
+        }
+
         $domain = $request->input(
             'domain',
             $request->input('sip_auth_realm', $request->input('variable_sip_from_host', '')),
@@ -353,6 +358,26 @@ class XmlHandlerController extends Controller
         );
 
         return $this->xmlResponse($xml);
+    }
+
+    /** Scope native IVR configuration to the authenticated call's internal context. */
+    private function handleIvrConfiguration(Request $request): Response
+    {
+        $this->tenantManager->clear();
+        $context = $request->input('Caller-Context');
+        $menuName = $request->input('Menu-Name');
+        $tenantId = null;
+
+        if (is_string($context) && preg_match('/\Atenant_([1-9][0-9]*)_internal\z/', $context, $matches)) {
+            $candidate = filter_var($matches[1], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $channelTenant = $request->input('variable_tenant_id', $matches[1]);
+            $entryTenant = $request->input('variable_tallpbx_ivr_tenant', $matches[1]);
+            if ($candidate !== false && $channelTenant === $matches[1] && $entryTenant === $matches[1]) {
+                $tenantId = $candidate;
+            }
+        }
+
+        return $this->xmlResponse($this->configBuilder->buildIvrConfigurationXml($tenantId, is_string($menuName) ? $menuName : ''));
     }
 
     // ────────────────────────────────────────────────────────────

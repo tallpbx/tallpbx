@@ -88,15 +88,17 @@ class IvrPromptService
             } elseif ($menu->isDirty($field)) {
                 unset($selected[$slot]);
                 $privateSlotsToRetire[] = $slot;
-
-                if ($slot === 'greeting') {
-                    $this->retireLegacyGreeting($menu);
-                }
             }
         }
 
         foreach (array_keys($selected) as $slot) {
             $this->assertSlot($slot);
+        }
+
+        if (isset($pending['greeting']) || isset($selected['greeting'])) {
+            $this->retireLegacyGreeting($menu, clearManagedPath: true);
+        } elseif ($menu->isDirty('greeting')) {
+            $this->retireLegacyGreeting($menu);
         }
 
         if ($replaceRecordings || $selected !== ($menu->prompt_recordings ?? [])) {
@@ -132,10 +134,19 @@ class IvrPromptService
         $this->retireLegacyGreeting($menu);
     }
 
-    private function retireLegacyGreeting(IvrMenu $menu): void
+    /** Keep superseded greeting bytes available until cached routes expire. */
+    private function retireLegacyGreeting(IvrMenu $menu, bool $clearManagedPath = false): void
     {
         $legacy = $menu->mediaAsset()->where('tenant_id', $menu->tenant_id)->first();
         if ($legacy !== null) {
+            if ($clearManagedPath && $menu->greeting !== null) {
+                $root = $legacy->fileStore->settings['root'] ?? null;
+                $objectPath = is_string($root) ? rtrim($root, '/').'/'.$legacy->object_key : null;
+                if ($menu->greeting === $objectPath || $menu->greeting === $this->assetPath($legacy)) {
+                    $menu->greeting = null;
+                }
+            }
+
             $owner = IvrMenuPrompt::query()->create([
                 'tenant_id' => $menu->tenant_id,
                 'slot' => 'greeting',
@@ -202,10 +213,37 @@ class IvrPromptService
     /** Requeue due revisions, including those whose original dispatch failed. */
     public function reconcile(): void
     {
+        $this->reconcileSupersededGreetings();
+
         IvrMenuPrompt::withoutGlobalScope('tenant')->where(fn ($query) => $query
             ->where('cleanup_at', '<=', now())
             ->orWhere(fn ($query) => $query->where('state', IvrMenuPrompt::Active)->whereNull('ivr_menu_id')))
             ->eachById(fn (IvrMenuPrompt $prompt) => $this->queueCleanup($prompt));
+    }
+
+    /** Retire menu-owned assets superseded before the native renderer was enabled. */
+    private function reconcileSupersededGreetings(): void
+    {
+        $activeGreeting = fn ($query) => $query->withoutGlobalScope('tenant')->whereColumn('ivr_menu_prompts.tenant_id', 'ivr_menus.tenant_id')
+            ->where('slot', 'greeting')->where('state', IvrMenuPrompt::Active);
+        IvrMenu::withoutGlobalScope('tenant')->whereHas('mediaAsset', fn ($query) => $query->whereColumn('media_assets.tenant_id', 'ivr_menus.tenant_id'))
+            ->where(fn ($query) => $query->whereNotNull('prompt_recordings->greeting')->orWhereHas('prompts', $activeGreeting))
+            ->eachById(function (IvrMenu $menu): void {
+                DB::transaction(function () use ($menu): void {
+                    $current = IvrMenu::withoutGlobalScope('tenant')->where('tenant_id', $menu->tenant_id)->lockForUpdate()->find($menu->id);
+                    if ($current === null) {
+                        return;
+                    }
+
+                    if (isset($current->prompt_recordings['greeting']) || $current->prompts()->withoutGlobalScope('tenant')
+                        ->where('tenant_id', $current->tenant_id)->where('slot', 'greeting')->where('state', IvrMenuPrompt::Active)->exists()) {
+                        $this->retireLegacyGreeting($current, clearManagedPath: true);
+                        if ($current->isDirty()) {
+                            $current->save();
+                        }
+                    }
+                });
+            });
     }
 
     private function retire(IvrMenuPrompt $prompt): void

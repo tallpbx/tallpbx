@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Modules\CallFlows\Services;
 
 use App\Contracts\ContextWideDialplanXmlContributor;
+use App\Services\DestinationResolver;
 use App\Support\CrudService;
+use InvalidArgumentException;
 use Modules\CallFlows\Models\CallFlow;
 
 /**
@@ -25,8 +27,9 @@ class CallFlowService extends CrudService implements ContextWideDialplanXmlContr
     /**
      * Tell the shared CRUD base class which model it manages.
      */
-    public function __construct()
-    {
+    public function __construct(
+        private readonly DestinationResolver $destinations,
+    ) {
         $this->modelClass = CallFlow::class;
     }
 
@@ -60,9 +63,11 @@ class CallFlowService extends CrudService implements ContextWideDialplanXmlContr
             $xml .= "        <condition field=\"destination_number\" expression=\"^{$safeExt}$\">\n";
 
             if ($flow->destination_type !== null && $flow->destination_id !== null) {
-                $safeType = htmlspecialchars($flow->destination_type, ENT_XML1 | ENT_QUOTES, 'UTF-8');
-                $safeDest = htmlspecialchars($flow->destination_id, ENT_XML1 | ENT_QUOTES, 'UTF-8');
-                $xml .= "          <action application=\"transfer\" data=\"{$safeDest} XML default\"/>\n";
+                $data = $this->transfer($flow, $tenantId);
+                if ($data !== null) {
+                    $safeData = htmlspecialchars($data, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+                    $xml .= "          <action application=\"transfer\" data=\"{$safeData}\"/>\n";
+                }
             }
 
             $xml .= "        </condition>\n";
@@ -70,5 +75,19 @@ class CallFlowService extends CrudService implements ContextWideDialplanXmlContr
         }
 
         return $xml;
+    }
+
+    /** Resolve IVR transfers while preserving existing custom call-flow destinations. */
+    private function transfer(CallFlow $flow, int $tenantId): ?string
+    {
+        if (in_array($flow->destination_type, [DestinationResolver::KIND_IVR, 'ivr_menu'], true)) {
+            try {
+                return $this->destinations->resolve(DestinationResolver::KIND_IVR, $flow->destination_id, $tenantId)['data'];
+            } catch (InvalidArgumentException) {
+                return null;
+            }
+        }
+
+        return $flow->destination_id.' XML default';
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Modules\Bridges\Models\Bridge;
 use Modules\CallCenters\Models\Queue;
@@ -188,14 +189,13 @@ class DestinationResolver
      */
     private function resolveIvr(string $identifier, int $tenantId): array
     {
-        $ivr = IvrMenu::withoutGlobalScope('tenant')
+        $menus = IvrMenu::withoutGlobalScope('tenant')
             ->where('tenant_id', $tenantId)
             ->where('enabled', true)
-            ->where(function ($query) use ($identifier) {
-                $query->where('name', $identifier)
-                    ->orWhere('id', $identifier);
-            })
-            ->first();
+            ->orderBy('id');
+        $ivr = (Str::isUuid($identifier) ? (clone $menus)->find($identifier) : null)
+            ?? (clone $menus)->where('legacy_name', $identifier)->first()
+            ?? $menus->where('name', $identifier)->first();
 
         if ($ivr === null) {
             throw new InvalidArgumentException("IVR menu not found: {$identifier} in tenant {$tenantId}");
@@ -203,7 +203,7 @@ class DestinationResolver
 
         return [
             'application' => 'transfer',
-            'data' => $ivr->name.' XML '.$ivr->name,
+            'data' => $ivr->entryName().' XML '.app(DialplanContext::class)->internal((string) $tenantId),
         ];
     }
 

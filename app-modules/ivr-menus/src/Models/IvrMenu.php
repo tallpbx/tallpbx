@@ -128,6 +128,12 @@ class IvrMenu extends Model
         return 'ivr_'.$this->id;
     }
 
+    /** Stable dialplan entry across menu renames and renumbering. */
+    public function entryName(): string
+    {
+        return 'ivr_entry_'.$this->id;
+    }
+
     /** Return the managed local greeting asset. */
     public function mediaAsset(): MorphOne
     {

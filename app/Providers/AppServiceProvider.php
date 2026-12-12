@@ -98,6 +98,7 @@ use Modules\Fax\Models\FaxInbox;
 use Modules\Fax\Models\FaxOutgoing;
 use Modules\FeatureCodes\Models\FeatureCode;
 use Modules\FileStores\Events\FileStoreDeleting;
+use Modules\FileStores\Models\MediaAsset;
 use Modules\FollowMe\Models\FollowMe;
 use Modules\Gateways\Models\Gateway;
 use Modules\HotDesking\Models\HotDeskSession;
@@ -425,6 +426,9 @@ class AppServiceProvider extends ServiceProvider
             Gateway::class,
             IvrMenu::class,
             IvrMenuOption::class,
+            IvrMenuPrompt::class,
+            Recording::class,
+            MediaAsset::class,
             TimeCondition::class,
             CallFlow::class,
             CallBlock::class,
