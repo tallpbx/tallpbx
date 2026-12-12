@@ -25,13 +25,16 @@ class CleanUpIvrMenuPrompt implements ShouldBeUnique, ShouldQueue
 
     public int $uniqueFor = 172800;
 
+    /** Identify the prompt and its owning tenant for cleanup. */
     public function __construct(public readonly string $promptId, public readonly int $tenantId) {}
 
+    /** Deduplicate cleanup jobs for a prompt revision. */
     public function uniqueId(): string
     {
         return $this->promptId;
     }
 
+    /** Keep retired audio long enough for the routing caches to expire. */
     public static function retirementDeadline(): Carbon
     {
         return now()->addSeconds(max(
@@ -41,6 +44,7 @@ class CleanUpIvrMenuPrompt implements ShouldBeUnique, ShouldQueue
         ));
     }
 
+    /** Remove due, unreferenced prompt media and its revision under a lock. */
     public function handle(FileStoreServiceInterface $fileStores): void
     {
         DB::transaction(function () use ($fileStores): void {

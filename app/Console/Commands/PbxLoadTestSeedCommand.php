@@ -389,6 +389,7 @@ class PbxLoadTestSeedCommand extends Command
         fclose($handle);
     }
 
+    /** Recognize a synthetic tenant created before fixture ownership was recorded. */
     private function isLegacyLoadTestTenant(Tenant $tenant): bool
     {
         return $tenant->purpose === Tenant::PURPOSE_CUSTOMER

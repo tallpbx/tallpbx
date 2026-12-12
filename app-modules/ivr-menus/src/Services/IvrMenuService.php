@@ -51,9 +51,9 @@ class IvrMenuService implements ContextWideDialplanXmlContributor, IvrMenuServic
     /**
      * Update an existing IVR menu and return the fresh copy.
      */
-    public function update(IvrMenu $menu, array $data, ?array $options = null, array $promptUploads = []): IvrMenu
+    public function update(IvrMenu $menu, array $data, ?array $options = null, array $promptUploads = [], ?string $optionsRevision = null): IvrMenu
     {
-        return $this->write($menu, $data, $options, $promptUploads);
+        return $this->write($menu, $data, $options, $promptUploads, $optionsRevision);
     }
 
     /**
@@ -91,7 +91,7 @@ class IvrMenuService implements ContextWideDialplanXmlContributor, IvrMenuServic
      * @param  list<array<string, mixed>>|null  $options
      * @param  array<string, array{source_path: string, original_filename: string, mime_type: string}>  $uploads
      */
-    private function write(IvrMenu $menu, array $data, ?array $options, array $uploads): IvrMenu
+    private function write(IvrMenu $menu, array $data, ?array $options, array $uploads, ?string $optionsRevision = null): IvrMenu
     {
         $tenantId = (int) ($data['tenant_id'] ?? $menu->tenant_id);
         $replaceRecordings = array_key_exists('prompt_recordings', $data);
@@ -127,11 +127,14 @@ class IvrMenuService implements ContextWideDialplanXmlContributor, IvrMenuServic
         $pending = $this->prompts->stage($tenantId, $uploads);
 
         try {
-            return DB::transaction(function () use ($menu, $tenantId, $data, $options, $pending, $recordings, $replaceRecordings, $replacements): IvrMenu {
+            return DB::transaction(function () use ($menu, $tenantId, $data, $options, $pending, $recordings, $replaceRecordings, $replacements, $optionsRevision): IvrMenu {
                 // Serialize reservations made by IVR writers, including aliases.
                 Tenant::query()->whereKey([$tenantId, $menu->tenant_id ?? $tenantId])->orderBy('id')->lockForUpdate()->get();
 
                 $current = $menu->exists ? $this->lockMenu($menu) : new IvrMenu;
+                if ($optionsRevision !== null && $optionsRevision !== $current->optionsRevision()) {
+                    throw ValidationException::withMessages(['options' => __('admin.ivr_editor_options_changed')]);
+                }
                 if ($current->exists && $current->tenant_id !== $tenantId
                     && ($current->prompt_recordings || $current->prompts()->withoutGlobalScope('tenant')->where('tenant_id', $current->tenant_id)->exists()
                         || $current->mediaAsset()->where('tenant_id', $current->tenant_id)->exists())) {
@@ -169,6 +172,7 @@ class IvrMenuService implements ContextWideDialplanXmlContributor, IvrMenuServic
         }
     }
 
+    /** Reload and lock the menu within its owning tenant. */
     private function lockMenu(IvrMenu $menu): IvrMenu
     {
         return IvrMenu::withoutGlobalScope('tenant')->where('tenant_id', $menu->tenant_id)->lockForUpdate()->findOrFail($menu->id);

@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    /** Create the private IVR prompt revision table. */
     public function up(): void
     {
         Schema::create('ivr_menu_prompts', function (Blueprint $table): void {
@@ -24,6 +25,7 @@ return new class extends Migration
         });
     }
 
+    /** Drop the IVR prompt revision table. */
     public function down(): void
     {
         Schema::dropIfExists('ivr_menu_prompts');

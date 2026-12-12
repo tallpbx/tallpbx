@@ -83,6 +83,7 @@ return [
     'ivr_editor_fallback_exit' => 'Al salir del menú',
     'ivr_editor_fallback_invalid' => 'Tras demasiados intentos no válidos',
     'ivr_editor_fallback_timeout' => 'Tras demasiados intentos sin entrada',
+    'ivr_editor_options_changed' => 'Otro administrador cambió las opciones del teclado. Vuelva a cargar el menú antes de guardar.',
     'ivr_editor_add_option' => 'Agregar opción',
     'ivr_editor_adding_option' => 'Agregando…',
     'ivr_editor_dtmf' => 'Secuencia de teclas',

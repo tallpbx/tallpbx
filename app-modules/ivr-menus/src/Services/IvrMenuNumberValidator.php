@@ -20,8 +20,10 @@ use SimpleXMLElement;
 /** Reserves menu aliases and dialable extensions within their owning tenant. */
 class IvrMenuNumberValidator
 {
+    /** Resolve tenant contexts and enabled dialplan contributors. */
     public function __construct(private readonly DialplanContext $contexts, private readonly ModuleState $modules) {}
 
+    /** Reject names or extensions already reserved in the owning tenant. */
     public function validate(IvrMenu $menu): void
     {
         $peers = IvrMenu::withoutGlobalScope('tenant')->where('tenant_id', $menu->tenant_id)
@@ -75,6 +77,7 @@ class IvrMenuNumberValidator
         }
     }
 
+    /** Check exact dialplan routes that would match before the IVR. */
     private function validateContributorDestinations(int $tenantId, string $number): void
     {
         $context = $this->contexts->internal((string) $tenantId);
@@ -108,6 +111,7 @@ class IvrMenuNumberValidator
         }
     }
 
+    /** Report the type of dialplan destination that already uses the number. */
     private function reserved(string $type): never
     {
         throw ValidationException::withMessages(['extension' => "This extension is reserved by this destination type: {$type}."]);

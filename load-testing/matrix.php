@@ -282,6 +282,7 @@ return [
         'uac-extension',
         'uac-extension-capacity',
         'uac-follow-me',
+        'uac-ivr-queue', // Standalone IVR_FLOW check, outside standard_comparison.
         'uac-media-client-hangup',
         'uac-media-server-hangup',
         'uac-outbound',

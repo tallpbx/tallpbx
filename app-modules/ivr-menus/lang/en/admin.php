@@ -83,6 +83,7 @@ return [
     'ivr_editor_fallback_exit' => 'On menu exit',
     'ivr_editor_fallback_invalid' => 'After too many invalid attempts',
     'ivr_editor_fallback_timeout' => 'After too many attempts without input',
+    'ivr_editor_options_changed' => 'Another administrator changed the keypad options. Reload the menu before saving.',
     'ivr_editor_add_option' => 'Add option',
     'ivr_editor_adding_option' => 'Adding…',
     'ivr_editor_dtmf' => 'Key sequence',

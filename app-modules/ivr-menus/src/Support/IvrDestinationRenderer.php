@@ -28,6 +28,7 @@ use Modules\Voicemails\Models\Voicemail;
 /** Resolves only supported, tenant-owned destinations for native IVR entries. */
 class IvrDestinationRenderer
 {
+    /** Resolve tenant-owned destinations and their FreeSWITCH arguments. */
     public function __construct(
         private readonly DestinationResolver $destinations,
         private readonly DialplanContext $contexts,
@@ -208,6 +209,7 @@ class IvrDestinationRenderer
         return null;
     }
 
+    /** Resolve the SIP account’s verified realm within the owning tenant. */
     private function accountRealm(SipAccount $account, int $tenantId): ?string
     {
         if (! preg_match('/\A[a-zA-Z0-9_.+-]+\z/', $account->auth_username)) {
@@ -245,6 +247,7 @@ class IvrDestinationRenderer
         return $this->action('menu-sub', $menu?->runtimeName());
     }
 
+    /** Resolve a real file path confined to the FreeSWITCH sounds directory. */
     private function approvedSound(string $identifier): ?string
     {
         if ($identifier === '' || str_contains($identifier, "\0")) {

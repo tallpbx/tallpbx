@@ -3,6 +3,7 @@
     $identifier = $destination['action_data'] ?? '';
     $kind = \Modules\IvrMenus\Enums\IvrDestinationKind::tryFrom($action);
     $targetChoices = $this->destinationChoices[$action] ?? null;
+    $rawPlayback = ! $fallback && \Modules\IvrMenus\Livewire\Validation\IvrMenuValidation::isRawPlayback($kind, $identifier);
 @endphp
 
 <div>
@@ -18,6 +19,9 @@
             @endif
         @endforeach
     </select>
+    @if ($rawPlayback)
+        <p class="text-xs text-base-content/60">{{ __('admin.ivr_editor_legacy_action', ['action' => $action]) }}</p>
+    @endif
     <x-form-error :name="$path.'.action'" />
 </div>
 

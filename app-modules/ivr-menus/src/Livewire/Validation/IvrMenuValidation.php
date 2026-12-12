@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Modules\IvrMenus\Livewire\Validation;
 
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Modules\IvrMenus\Enums\IvrDestinationKind;
@@ -89,7 +90,7 @@ class IvrMenuValidation
         foreach ($options as $key => $option) {
             $kind = IvrDestinationKind::tryFrom($option['action']);
             $identifier = $option['action_data'] ?? '';
-            if ($kind === null) {
+            if ($kind === null || ($menu?->legacy_name !== null && self::isRawPlayback($kind, $identifier))) {
                 $original = $tenantId === $menu?->tenant_id ? $menu->options->firstWhere('id', $key) : null;
                 if ($original === null || $original->digit !== $option['digit'] || $original->action !== $option['action']
                     || ($original->action_data ?? '') !== $identifier) {
@@ -103,6 +104,12 @@ class IvrMenuValidation
         if ($errors !== []) {
             throw ValidationException::withMessages($errors);
         }
+    }
+
+    /** Identify saved playback paths that need remapping to a supported source. */
+    public static function isRawPlayback(?IvrDestinationKind $kind, string $identifier): bool
+    {
+        return $kind === IvrDestinationKind::Playback && $identifier !== '' && ! Str::isUuid($identifier);
     }
 
     /** Reject a menu pointing to itself and resolve all other targets through the runtime contract. */

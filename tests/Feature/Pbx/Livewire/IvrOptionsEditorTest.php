@@ -105,3 +105,34 @@ it('shows return for playable and bridge destinations and clears it for terminal
 
     expect($this->menu->options()->sole()->return_to_menu)->toBeFalse();
 });
+
+it('rejects an older edit when another administrator saved new keypad options', function (): void {
+    $firstEditor = Livewire::test(IvrMenusEdit::class, ['menuUuid' => $this->menu->id]);
+    $olderEditor = Livewire::test(IvrMenusEdit::class, ['menuUuid' => $this->menu->id]);
+
+    $firstEditor->set('options', [['digit' => '1', 'action' => 'exit']])
+        ->call('save')
+        ->assertRedirect(route('panel.ivr-menus.index'));
+
+    $olderEditor->set('description', 'Older edit')
+        ->call('save')
+        ->assertHasErrors('options');
+
+    expect($this->menu->options()->sole()->digit)->toBe('1')
+        ->and($this->menu->fresh()->description)->not->toBe('Older edit');
+});
+
+it('identifies an upgraded raw playback option and preserves it for mapping', function (): void {
+    $this->menu->forceFill(['legacy_name' => 'Old menu'])->save();
+    $path = '/var/lib/freeswitch/recordings/old-welcome.wav';
+    $option = $this->menu->options()->create(['digit' => '1', 'action' => 'playback', 'action_data' => $path]);
+
+    Livewire::test(IvrMenusEdit::class, ['menuUuid' => $this->menu->id])
+        ->assertSee('Legacy action (playback)')
+        ->assertSee($path)
+        ->set('description', 'Pending audio migration')
+        ->call('save')
+        ->assertRedirect(route('panel.ivr-menus.index'));
+
+    expect($option->fresh()->action_data)->toBe($path);
+});

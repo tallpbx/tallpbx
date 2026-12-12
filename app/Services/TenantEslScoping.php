@@ -238,6 +238,7 @@ class TenantEslScoping
             ->all();
     }
 
+    /** Extract and validate a managed runtime identifier. */
     private function runtimeId(string $name, string $prefix): ?string
     {
         if (! str_starts_with($name, $prefix)) {

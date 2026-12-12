@@ -116,6 +116,18 @@ class IvrMenu extends Model
         return $this->hasMany(IvrMenuOption::class, 'ivr_menu_id');
     }
 
+    /** Fingerprint the saved option values independently of the query order. */
+    public function optionsRevision(): string
+    {
+        $options = $this->options->toBase()->sortBy('id')->map(
+            fn (IvrMenuOption $option): array => $option->only([
+                'id', 'digit', 'action', 'action_data', 'description', 'order', 'enabled', 'return_to_menu',
+            ]),
+        )->values();
+
+        return hash('sha256', $options->toJson(JSON_THROW_ON_ERROR));
+    }
+
     /** @return HasMany<IvrMenuPrompt, $this> */
     public function prompts(): HasMany
     {

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    /** Add tenant-scoped IVR numbers, settings, and typed option fields. */
     public function up(): void
     {
         Schema::table('ivr_menus', function (Blueprint $table): void {
@@ -42,6 +43,7 @@ return new class extends Migration
         });
     }
 
+    /** Remove the IVR fields and their extension constraint. */
     public function down(): void
     {
         Schema::table('ivr_menu_options', function (Blueprint $table): void {

@@ -92,6 +92,15 @@
                         "pattern": "^[a-z][a-z0-9-]*$"
                     }
                 },
+                "optional_modules": {
+                    "type": "array",
+                    "description": "TallPBX module integrations that do not gate installation or activation.",
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]*$"
+                    }
+                },
                 "packages": {
                     "type": "array",
                     "description": "Required Composer packages.",

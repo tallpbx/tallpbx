@@ -329,7 +329,7 @@ bash -n load-testing/scripts/lib/switch.sh
 | `xml_profiles` | Load profile id → requests and concurrency |
 | `cache_ttl_profiles` | Cache policy id → the four TTLs and the request scenario |
 | `xml_sections` | `dialplan`, `directory`, `mixed` |
-| `sip_scenarios` | The 14 SIPp feature scenarios |
+| `sip_scenarios` | Inventory of bundled SIPp scenarios, including standalone functional checks |
 | `ablations` | Single-knob experiments and their values |
 
 Adding a variant means editing this file only; the runner, the tests and these documents read from it.

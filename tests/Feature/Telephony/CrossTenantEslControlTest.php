@@ -53,12 +53,12 @@ it('prevents tenant user from muting or kicking conference members of another te
     $tenantA = Tenant::factory()->create();
     $tenantB = Tenant::factory()->create();
 
-    Conference::factory()->create([
+    $own = Conference::factory()->create([
         'tenant_id' => $tenantA->id,
         'name' => '3001@tenant-a.test',
         'enabled' => true,
     ]);
-    Conference::factory()->create([
+    $foreign = Conference::factory()->create([
         'tenant_id' => $tenantB->id,
         'name' => '3002@tenant-b.test',
         'enabled' => true,
@@ -70,23 +70,24 @@ it('prevents tenant user from muting or kicking conference members of another te
         'active-conferences.kick',
     ]);
 
-    $rawConferences = "Conference 3001@tenant-a.test (members: 1) running\n".
-        "1;6ba7b810-9dad-11d1-80b4-00c04fd430c1;1001;3001@tenant-a.test;listen;talk\n".
-        "Conference 3002@tenant-b.test (members: 1) running\n".
-        "1;6ba7b810-9dad-11d1-80b4-00c04fd430c2;2001;3002@tenant-b.test;listen;talk\n";
+    $foreignRoom = $foreign->runtimeName();
+    $rawConferences = json_encode([
+        ['conference_name' => $own->runtimeName(), 'member_count' => 1, 'running' => true],
+        ['conference_name' => $foreignRoom, 'member_count' => 1, 'running' => true],
+    ], JSON_THROW_ON_ERROR);
 
     $fs = \Mockery::mock(FreeSwitchServiceInterface::class);
     $fs->shouldReceive('isConnected')->andReturn(true);
-    $fs->shouldReceive('api')->with('conference list')->andReturn($rawConferences);
-    $fs->shouldNotReceive('api')->with(\Mockery::pattern('/conference 3002@tenant-b\.test (mute|kick)/'));
-    $fs->shouldNotReceive('bgapi')->with(\Mockery::pattern('/conference 3002@tenant-b\.test/'));
+    $fs->shouldReceive('api')->with('conference json_list')->andReturn($rawConferences);
+    $fs->shouldNotReceive('api')->with(\Mockery::pattern("/conference {$foreignRoom} (mute|kick)/"));
+    $fs->shouldNotReceive('bgapi')->with(\Mockery::pattern("/conference {$foreignRoom}/"));
     $this->app->instance(FreeSwitchServiceInterface::class, $fs);
 
     Livewire::actingAs($userA, 'web')
         ->test(ActiveConferencesList::class)
-        ->call('muteMember', '3002@tenant-b.test', '1')
+        ->call('muteMember', $foreignRoom, '1')
         ->assertSet('actionError', 'Target not found in active tenant.')
-        ->call('kickMember', '3002@tenant-b.test', '1')
+        ->call('kickMember', $foreignRoom, '1')
         ->assertSet('actionError', 'Target not found in active tenant.');
 });
 
@@ -134,7 +135,7 @@ it('prevents tenant user from controlling call center agents of another tenant',
 it('allows tenant user to control own conference and agent targets', function (): void {
     $tenantA = Tenant::factory()->create();
 
-    Conference::factory()->create([
+    $conference = Conference::factory()->create([
         'tenant_id' => $tenantA->id,
         'name' => '3001@tenant-a.test',
         'enabled' => true,
@@ -153,17 +154,27 @@ it('allows tenant user to control own conference and agent targets', function ()
         'call-center-active.control',
     ]);
 
-    $rawConferences = "Conference 3001@tenant-a.test (members: 1) running\n".
-        "1;6ba7b810-9dad-11d1-80b4-00c04fd430c1;1001;3001@tenant-a.test;listen;talk\n";
+    $room = $conference->runtimeName();
+    $rawConferences = json_encode([[
+        'conference_name' => $room,
+        'member_count' => 1,
+        'running' => true,
+        'members' => [[
+            'type' => 'caller',
+            'id' => 1,
+            'uuid' => '6ba7b810-9dad-11d1-80b4-00c04fd430c1',
+            'caller_id_number' => '1001',
+        ]],
+    ]], JSON_THROW_ON_ERROR);
     $rawAgents = "agent|status|state|last_state_change\n".
         "1001@tenant-a.test|Available|Waiting|0\n";
 
     $fs = \Mockery::mock(FreeSwitchServiceInterface::class);
     $fs->shouldReceive('isConnected')->andReturn(true);
-    $fs->shouldReceive('api')->with('conference list')->andReturn($rawConferences);
-    $fs->shouldReceive('api')->with('conference 3001@tenant-a.test mute 1 on')->once()->andReturn('+OK');
-    $fs->shouldReceive('api')->with('conference 3001@tenant-a.test mute 1 off')->once()->andReturn('+OK');
-    $fs->shouldReceive('api')->with('conference 3001@tenant-a.test kick 1')->once()->andReturn('+OK');
+    $fs->shouldReceive('api')->with('conference json_list')->andReturn($rawConferences);
+    $fs->shouldReceive('api')->with("conference {$room} mute 1 on")->once()->andReturn('+OK');
+    $fs->shouldReceive('api')->with("conference {$room} mute 1 off")->once()->andReturn('+OK');
+    $fs->shouldReceive('api')->with("conference {$room} kick 1")->once()->andReturn('+OK');
 
     $fs->shouldReceive('api')->with('callcenter_config queue list')->andReturn("name|strategy\n");
     $fs->shouldReceive('api')->with('callcenter_config agent list')->andReturn($rawAgents);
@@ -174,11 +185,11 @@ it('allows tenant user to control own conference and agent targets', function ()
 
     Livewire::actingAs($userA, 'web')
         ->test(ActiveConferencesList::class)
-        ->call('muteMember', '3001@tenant-a.test', '1')
+        ->call('muteMember', $room, '1')
         ->assertSet('actionMessage', 'Command accepted.')
-        ->call('unmuteMember', '3001@tenant-a.test', '1')
+        ->call('unmuteMember', $room, '1')
         ->assertSet('actionMessage', 'Command accepted.')
-        ->call('kickMember', '3001@tenant-a.test', '1')
+        ->call('kickMember', $room, '1')
         ->assertSet('actionMessage', 'Command accepted.');
 
     Livewire::actingAs($userA, 'web')

@@ -135,10 +135,11 @@ it('module:sync populates every built-in module with core source and its manifes
         $manifests[$manifest['name']] = $manifest;
     }
 
-    expect(Module::count())->toBe(60);
+    $coreModules = Module::query()->where('source', 'core')->get();
+    expect($coreModules->pluck('name')->sort()->values()->all())
+        ->toBe(collect(array_keys($manifests))->sort()->values()->all());
 
-    foreach (Module::all() as $module) {
-        expect($module->source)->toBe('core', "[{$module->name}] source");
+    foreach ($coreModules as $module) {
         expect($module->category)->toBe($manifests[$module->name]['category'], "[{$module->name}] category");
     }
 
@@ -226,7 +227,12 @@ it('module:cache leaves a parseable cache and no temp files behind', function ()
 
     $cached = require base_path('bootstrap/cache/modules.php');
 
-    expect($cached)->toHaveCount(60);
+    $coreNames = collect($cached)->where('source', 'core')->keys()->sort()->values()->all();
+    $expected = collect(glob(base_path('app-modules/*/module.json')))
+        ->map(fn (string $path): string => basename(dirname($path)))
+        ->sort()->values()->all();
+
+    expect($coreNames)->toBe($expected);
     expect(glob(base_path('bootstrap/cache/modules.php.tmp.*')))
         ->toBeEmpty('The atomic cache writer must clean up its per-process temp file.');
 });

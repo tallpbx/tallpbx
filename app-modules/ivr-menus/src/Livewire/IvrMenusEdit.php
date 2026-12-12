@@ -85,6 +85,9 @@ class IvrMenusEdit extends BaseEditComponent
     #[Locked]
     public ?string $menuUuid = null;
 
+    #[Locked]
+    public ?string $optionsRevision = null;
+
     /** @var array<string, array{kind: string, label: string}> */
     #[Locked]
     public array $currentPrompts = [];
@@ -99,6 +102,7 @@ class IvrMenusEdit extends BaseEditComponent
             return;
         }
 
+        $this->optionsRevision = $menu->optionsRevision();
         $this->tenantId = $menu->tenant_id;
         $this->name = $menu->name;
         $this->extension = $menu->extension ?? '';
@@ -239,12 +243,13 @@ class IvrMenusEdit extends BaseEditComponent
         }
 
         $menu = $this->existingMenu();
-        $this->tenantId = $this->resolveTenantId();
-        $validated = $this->validate(IvrMenuValidation::rules($this->menuUuid, $this->tenantId));
-        [$promptData, $uploads, $promptErrors] = $this->promptChanges($menu, $this->tenantId);
+        $tenantId = $this->resolveTenantId();
+        $this->tenantId = $tenantId;
+        $validated = $this->validate(IvrMenuValidation::rules($this->menuUuid, $tenantId));
+        [$promptData, $uploads, $promptErrors] = $this->promptChanges($menu, $tenantId);
 
         try {
-            IvrMenuValidation::validateDestinations($this->options, $this->fallbacks, $this->tenantId, $menu);
+            IvrMenuValidation::validateDestinations($this->options, $this->fallbacks, $tenantId, $menu);
         } catch (ValidationException $error) {
             $promptErrors += $error->errors();
         }
@@ -253,7 +258,7 @@ class IvrMenusEdit extends BaseEditComponent
         }
 
         $data = $promptData + [
-            'tenant_id' => $this->tenantId,
+            'tenant_id' => $tenantId,
             'name' => $this->name,
             'extension' => $this->extension,
             'description' => $this->description !== '' ? $this->description : null,
@@ -291,7 +296,7 @@ class IvrMenusEdit extends BaseEditComponent
         if ($menu === null) {
             $menus->create($data, $options, $uploads);
         } else {
-            $menus->update($menu, $data, $options, $uploads);
+            $menus->update($menu, $data, $options, $uploads, $this->optionsRevision);
         }
 
         DB::afterCommit(static fn () => ReloadFreeSwitchXml::dispatch('IVR menu saved'));

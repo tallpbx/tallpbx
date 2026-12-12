@@ -29,6 +29,7 @@ class IvrPromptService
         'exit' => ['exit_sound', MediaCategory::IvrExitPrompt],
     ];
 
+    /** Resolve managed media and the availability of the recordings module. */
     public function __construct(
         private readonly MediaStorageServiceInterface $media,
         private readonly ModuleState $modules,
@@ -265,12 +266,14 @@ class IvrPromptService
             });
     }
 
+    /** Detach a prompt revision and schedule its delayed cleanup. */
     private function retire(IvrMenuPrompt $prompt): void
     {
         $prompt->update(['state' => IvrMenuPrompt::Retired, 'ivr_menu_id' => null, 'cleanup_at' => CleanUpIvrMenuPrompt::retirementDeadline()]);
         $this->queueCleanup($prompt);
     }
 
+    /** Dispatch the retryable cleanup job after the write commits. */
     private function queueCleanup(IvrMenuPrompt $prompt): void
     {
         DB::afterCommit(static function () use ($prompt): void {
@@ -283,6 +286,7 @@ class IvrPromptService
         });
     }
 
+    /** Reject unsupported IVR prompt slots. */
     private function assertSlot(string $slot): void
     {
         if (! isset(self::Slots[$slot])) {
@@ -290,11 +294,13 @@ class IvrPromptService
         }
     }
 
+    /** Find the private media asset belonging to the prompt and its tenant. */
     private function asset(IvrMenuPrompt $prompt): ?MediaAsset
     {
         return $prompt->mediaAsset()->where('tenant_id', $prompt->tenant_id)->first();
     }
 
+    /** Find an enabled recording in the owning tenant and optionally lock it. */
     private function recording(int $tenantId, string $id, bool $lock = false): ?Recording
     {
         if (! class_exists(Recording::class) || ! $this->modules->isEnabled('recordings')) {
@@ -305,6 +311,7 @@ class IvrPromptService
             ->when($lock, fn ($query) => $query->lockForUpdate())->find($id);
     }
 
+    /** Resolve managed or legacy local media for the selected recording. */
     private function recordingPath(Recording $recording): ?string
     {
         $asset = $recording->mediaAsset()->where('tenant_id', $recording->tenant_id)->first();
@@ -319,6 +326,7 @@ class IvrPromptService
         return $root !== false && $path !== false && str_starts_with($path, $root.DIRECTORY_SEPARATOR) && is_file($path) ? $path : null;
     }
 
+    /** Resolve an available local media path, treating missing media as unavailable. */
     private function assetPath(?MediaAsset $asset): ?string
     {
         try {

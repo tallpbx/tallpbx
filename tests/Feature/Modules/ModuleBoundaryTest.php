@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 
-it('declares every cross-module class reference in requirements.modules', function (): void {
+it('declares every cross-module class reference as required or optional', function (): void {
     $violations = [];
 
     foreach (glob(base_path('app-modules/*')) ?: [] as $moduleDir) {
@@ -17,7 +17,8 @@ it('declares every cross-module class reference in requirements.modules', functi
         }
 
         $manifest = json_decode((string) file_get_contents($manifestPath), true);
-        $declared = dependencyNames($manifest['requirements']['modules'] ?? []);
+        $requirements = $manifest['requirements'] ?? [];
+        $declared = dependencyNames([...($requirements['modules'] ?? []), ...($requirements['optional_modules'] ?? [])]);
         $own = Str::studly(str_replace('-', ' ', $name));
 
         foreach (File::allFiles("{$moduleDir}/src") as $file) {
@@ -31,7 +32,7 @@ it('declares every cross-module class reference in requirements.modules', functi
                 $kebab = Str::kebab($studly);
 
                 if ($studly !== $own && ! in_array($kebab, $declared, true)) {
-                    $violations[] = "{$name} references [{$kebab}] but does not declare it in requirements.modules";
+                    $violations[] = "{$name} references [{$kebab}] but does not declare it as required or optional";
                 }
             }
         }

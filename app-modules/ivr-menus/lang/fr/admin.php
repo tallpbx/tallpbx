@@ -83,6 +83,7 @@ return [
     'ivr_editor_fallback_exit' => 'À la sortie du menu',
     'ivr_editor_fallback_invalid' => 'Après trop de saisies non valides',
     'ivr_editor_fallback_timeout' => 'Après trop de tentatives sans saisie',
+    'ivr_editor_options_changed' => 'Un autre administrateur a modifié les options du clavier. Rechargez le menu avant d’enregistrer.',
     'ivr_editor_add_option' => 'Ajouter une option',
     'ivr_editor_adding_option' => 'Ajout en cours…',
     'ivr_editor_dtmf' => 'Séquence de touches',

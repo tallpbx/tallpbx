@@ -18,6 +18,18 @@
         "modules": [
             "file-stores"
         ],
+        "optional_modules": [
+            "bridges",
+            "call-centers",
+            "call-flows",
+            "extensions",
+            "feature-codes",
+            "outbound-routes",
+            "recordings",
+            "ring-groups",
+            "sip-accounts",
+            "voicemails"
+        ],
         "packages": []
     }
 }

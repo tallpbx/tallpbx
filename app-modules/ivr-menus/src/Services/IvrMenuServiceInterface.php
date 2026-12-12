@@ -28,7 +28,7 @@ interface IvrMenuServiceInterface
      * @param  list<array<string, mixed>>|null  $options
      * @param  array<string, array{source_path: string, original_filename: string, mime_type: string}>  $promptUploads
      */
-    public function update(IvrMenu $menu, array $data, ?array $options = null, array $promptUploads = []): IvrMenu;
+    public function update(IvrMenu $menu, array $data, ?array $options = null, array $promptUploads = [], ?string $optionsRevision = null): IvrMenu;
 
     /**
      * Delete an IVR menu and its options.

@@ -7,6 +7,8 @@ namespace Modules\IvrMenus\Livewire;
 use App\Support\BaseListComponent;
 use App\Support\PanelActor;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Collection;
+use Livewire\Attributes\Computed;
 use Modules\IvrMenus\Models\IvrMenu;
 use Modules\IvrMenus\Services\IvrMenuServiceInterface;
 use RuntimeException;
@@ -33,15 +35,26 @@ class IvrMenusList extends BaseListComponent
         $this->ivrMenuService = $ivrMenuService;
     }
 
-    /** Query menu counts on each render so they remain available across Livewire requests. */
-    public function render(): View
+    /**
+     * Query the visible menus and their option counts for this request.
+     *
+     * @return Collection<int, IvrMenu>
+     */
+    #[Computed]
+    public function menus(): Collection
     {
         $query = $this->isAdminGuard()
             ? IvrMenu::withoutGlobalScope('tenant')
             : IvrMenu::query();
 
+        return $query->withCount('options')->orderBy('name')->get();
+    }
+
+    /** Render the scoped list with its deletion permission. */
+    public function render(): View
+    {
         return parent::render()->with([
-            'menus' => $query->withCount('options')->orderBy('name')->get(),
+            'menus' => $this->menus,
             'canDelete' => PanelActor::can('ivr-menus.delete'),
         ]);
     }

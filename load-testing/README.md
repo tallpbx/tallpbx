@@ -159,7 +159,7 @@ Series narrative reports live in `docs/load-testing-results.md` (as a new dated 
 | XML-serving variant | `v-stock-dynamic`, `v-stock-static`, `v-fast`, `v-fast-default`, `v-octane` | → `variants` |
 | Load profile | `25x1`, `100x5`, `1000x25` (`--rates=5,10,15,20,25`), `1000x25-8020` | → `xml_profiles` |
 | Cache policy / TTL presets | `default` (`300s / 60s`), `tuned` (`1800s / 600s`), `production-60` (`60s / 60s`), `extended-30` (`30s / 30s`), `cold`, `dialplan-off`, `cache-hit-60`, `uncached-redis` (`0s / 0s`, store `redis`), `uncached-db` (`0s / 0s`, store `null`) | → `cache_ttl_profiles` |
-| SIP scenarios | 14 feature scenarios plus a call-rate ladder | → `sip_scenarios` |
+| SIP scenario inventory | Bundled scenarios for benchmark and standalone functional checks | → `sip_scenarios` |
 
 The matrix is the single source: the runner, the tests and the documents all cite it.
 
