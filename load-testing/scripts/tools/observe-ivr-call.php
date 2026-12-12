@@ -27,10 +27,11 @@ if (! $esl->connect()) {
     exit(2);
 }
 printf("switch-version=%s\n", trim($esl->api('version')));
-$esl->subscribeToEvents(['CHANNEL_EXECUTE', 'CHANNEL_HANGUP_COMPLETE', 'DTMF', 'CUSTOM']);
+$esl->subscribeToEvents(['CHANNEL_EXECUTE', 'CHANNEL_HANGUP_COMPLETE', 'PLAYBACK_STOP', 'DTMF', 'CUSTOM']);
 printf("ready call-id=%s expected=%s\n", $callId, $expectedQueue ?? 'one announcement');
 $deadline = microtime(true) + 20;
 $prompts = 0;
+$completedPrompts = 0;
 $digits = '';
 $queueStarts = [];
 $session = null;
@@ -53,6 +54,14 @@ while (microtime(true) < $deadline && $esl->isConnected()) {
         $prompts++;
     }
 
+    if (($event['event_name'] ?? '') === 'PLAYBACK_STOP'
+        && basename($headers['Playback-File-Path'] ?? '') === 'ivr-thank_you_for_calling.wav'
+        && ($headers['Playback-Status'] ?? null) === 'done'
+        && (int) ($headers['variable_playback_samples'] ?? 0) > 0) {
+        printf("announcement playback complete session=%s\n", $session);
+        $completedPrompts++;
+    }
+
     if (($event['event_name'] ?? '') === 'DTMF') {
         $digit = $headers['DTMF-Digit'] ?? '';
         $digits .= $digit;
@@ -69,11 +78,11 @@ while (microtime(true) < $deadline && $esl->isConnected()) {
     if (($event['event_name'] ?? '') === 'CHANNEL_HANGUP_COMPLETE') {
         printf("hangup session=%s\n", $session);
         $passed = $expectedQueue === null
-            ? $prompts === 1 && $queueStarts === []
+            ? $prompts === 1 && $completedPrompts === 1 && $queueStarts === []
             : $digits === '1' && $queueStarts === [$expectedQueue];
         if (! $passed) {
             fwrite(STDERR, $expectedQueue === null
-                ? "Expected exactly one announcement playback and no queue join.\n"
+                ? "Expected one completed announcement playback and no queue join.\n"
                 : "Expected digit 1 and one member-queue-start event for the fixture queue and this call.\n");
         }
         exit($passed ? 0 : 1);
