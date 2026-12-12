@@ -9,6 +9,8 @@ Older releases (1.0.0 through 4.2.1) are archived in [docs/changelog/CHANGELOG-1
 
 ## [Unreleased]
 
+## [5.5.0] - 2026-12-12
+
 ### Added
 - Administrators can assign dialable extensions to IVR menus, choose audio sources for each prompt, and configure keypad options and fallback destinations.
 - IVR option and prompt saves now commit together. Replaced uploads stay available for the routing cache lifetime, and the scheduler retries abandoned or retired file cleanup. Shared recordings stay with their tenant when an IVR menu is deleted. Run `tpbx migrate` to add prompt revision storage.
