@@ -25,7 +25,7 @@ Laravel 13, Livewire 4, Pest 4, MariaDB, FreeSWITCH 1.11, SIPp.
 - Apply an explicit tenant constraint whenever bypassing a tenant scope. When a child row lacks `tenant_id`, scope through its parent. UUIDs identify records and the call's verified tenant context determines access.
 - Keep `file-stores` as the hard IVR module dependency. Keep media in managed local files. Allow tenant recordings as an optional shared source and support inline uploads for installs without the recordings module.
 - Require a digit-only extension of at most 20 characters on newly saved menus. Enforce menu-to-menu uniqueness with a database constraint and check other dialable records before saving. Keep existing menus reachable during the upgrade.
-- Keep PHP-FPM's fast XML Handler and the optional [Laravel Octane](https://laravel.com/docs/octane) XML worker on the same runtime contract. The fast handler can fall back to the full application on an exception. Use the existing XML route and test representative requests through the serving paths. [Operations guide](../../operations.md#octane-xml-worker-optional-performance-mode)
+- Keep PHP-FPM's fast XML Handler and the optional [Laravel Octane](https://laravel.com/docs/octane) XML worker on the same runtime contract. The fast handler can fall back to the full application on an exception. Use the existing XML route and test representative requests through the serving paths. [Operations guide](../operations.md#octane-xml-worker-optional-performance-mode)
 - Add matching English, Spanish, and French keys with the UI that uses them. Use `AdminSeeder` for panel test permissions.
 
 ## Acceptance cases
@@ -175,7 +175,7 @@ The focused routing and cache suite passed 262 tests. The XML hot-path smoke sui
 
 `app/Console/Commands/PbxLoadTestSeedCommand.php`, `tests/Feature/Pbx/PbxLoadTestValidationTest.php`, new scenarios in `load-testing/tools/sipp/`, `load-testing/scripts/pbx-sipp-validate.sh`, and `docs/load-testing-guide.md`.
 
-- [ ] Follow the [harness guide](../../../load-testing/README.md). Seed two separately owned fixtures, keeping the announcement on `2600` with no options and using `2601` for an interactive menu. Seed repeatably with the existing fixture ownership and reset rules. Assert both fixtures and option mappings in Pest.
+- [ ] Follow the [harness guide](../../load-testing/README.md). Seed two separately owned fixtures, keeping the announcement on `2600` with no options and using `2601` for an interactive menu. Seed repeatably with the existing fixture ownership and reset rules. Assert both fixtures and option mappings in Pest.
 - [ ] Deliver negotiated DTMF to the interactive fixture. For the queue option, assert the exact queue-join event correlated to the tested call, or require an expected destination SIP leg to receive and answer its INVITE. Assert that the same scenario fails when the digit-to-target mapping is removed or wrong. Keep the announcement scenario's one-prompt and server hangup check separate.
 - [ ] Add a live functional IVR mode to the SIPp harness and document its setup, fixtures, verdicts, and artifacts. Preserve the existing standard comparison matrix as a separate benchmark contract and keep `-nostdin` for SIPp. Exercise shell and XML syntax checks before the lab run.
 - [ ] On the target FreeSWITCH build, verify internal and inbound digit routing, a returning answered bridge and busy/no-answer path, literal precedence, direct dial, nested back/top, isolated same-name targets, voicemail, invalid and no-input fallbacks including a multi-word destination, general exit, a stale destination, and a pre-upgrade announcement route. Record destination-specific evidence and verify that a caller hangup during a bridge prevents re-entry.
@@ -200,4 +200,4 @@ tpbx app:test --smoke
 tpbx test --compact --parallel
 ```
 
-- [ ] Verify the three existing authorized IVR panel routes, check the recorded live verdicts from Task 7, and commit the evidence-backed documentation. Use the [release checklist](../../release-checklist.md) when the change ships.
+- [ ] Verify the three existing authorized IVR panel routes, check the recorded live verdicts from Task 7, and commit the evidence-backed documentation. Use the [release checklist](../release-checklist.md) when the change ships.
