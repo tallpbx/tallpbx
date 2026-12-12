@@ -871,7 +871,11 @@ apt_get_with_lock_wait install -y nodejs
 run_step "PHP $php_version" resources/php.sh
 run_step "MariaDB" resources/mariadb.sh
 
-run_step "FreeSWITCH" resources/freeswitch.sh
+if ! run_step "FreeSWITCH" resources/freeswitch.sh; then
+    error "Stopping because the FreeSWITCH setup failed. Fix the reported error and re-run the installer."
+    exit 1
+fi
+
 run_step "Nginx" resources/nginx.sh
 
 # The application cannot be considered installed when its migrations or seed

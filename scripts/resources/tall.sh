@@ -38,21 +38,26 @@ development_mode="${FSPBX_DEVELOPMENT_MODE:-false}"
 # checksum is checked first so a damaged or substituted download is rejected.
 verbose "Installing Composer"
 
-# Download the Composer installer and verify its checksum for security
-EXPECTED_CHECKSUM="$(php -r 'copy("https://composer.github.io/installer.sig", "php://stdout");')"
-php -r "copy('https://getcomposer.org/installer', 'composer-setup.php');"
-ACTUAL_CHECKSUM="$(php -r "echo hash_file('sha384', 'composer-setup.php');")"
-
-if [ "$EXPECTED_CHECKSUM" != "$ACTUAL_CHECKSUM" ]; then
-    >&2 echo 'ERROR: Invalid composer installer checksum'
-    rm composer-setup.php
-    exit 1
+# Background service managers can start the installer without a home directory.
+if [ -z "${HOME:-}" ] && [ -z "${COMPOSER_HOME:-}" ]; then
+    export COMPOSER_HOME=/root/.config/composer
 fi
 
-# Put Composer in a system-wide location, then remove the one-time installer
-# file so it is not left in the script directory after a successful run.
-php composer-setup.php --quiet --install-dir=/usr/local/bin --filename=composer
-rm composer-setup.php
+(
+    composer_setup=$(mktemp)
+    trap 'rm -f -- "$composer_setup"' EXIT
+
+    expected_checksum=$(php -r 'exit(copy("https://composer.github.io/installer.sig", "php://stdout") ? 0 : 1);')
+    php -r 'exit(copy("https://getcomposer.org/installer", $argv[1]) ? 0 : 1);' "$composer_setup"
+    actual_checksum=$(php -r 'echo hash_file("sha384", $argv[1]);' "$composer_setup")
+
+    if [ "$expected_checksum" != "$actual_checksum" ]; then
+        error "Invalid Composer installer checksum"
+        exit 1
+    fi
+
+    php "$composer_setup" --quiet --install-dir=/usr/local/bin --filename=composer
+)
 
 # --- Idempotent application deployment ---
 # A failed legacy install may have left a generic Laravel skeleton in place.

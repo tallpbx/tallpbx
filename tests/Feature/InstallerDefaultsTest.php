@@ -820,6 +820,29 @@ it('leaves package metadata unchanged during installation', function (): void {
         ->and($lock['packages']['']['name'])->toBe($package['name']);
 });
 
+it('installs the networking and media headers required to build FreeSWITCH 1.11', function (): void {
+    $script = (string) file_get_contents(base_path('scripts/resources/freeswitch.sh'));
+
+    preg_match('/install_freeswitch_source_dependencies\(\) \{(.*?)^\}/ms', $script, $dependencies);
+
+    expect($dependencies[1] ?? '')->toContain('libminiupnpc-dev', 'libsrtp2-dev', 'libnatpmp-dev');
+});
+
+it('stops installation immediately when the required FreeSWITCH step fails', function (): void {
+    $script = (string) file_get_contents(base_path('scripts/install.sh'));
+
+    expect($script)->toMatch('/if ! run_step "FreeSWITCH" resources\/freeswitch\.sh; then\s+error .*\s+exit 1\s+fi\s+run_step "Nginx"/');
+});
+
+it('installs Composer headlessly without leaving a download in the checkout', function (): void {
+    $script = (string) file_get_contents(base_path('scripts/resources/tall.sh'));
+
+    expect($script)->toContain('export COMPOSER_HOME=')
+        ->and($script)->toContain('composer_setup=$(mktemp)')
+        ->and($script)->toContain('trap ')
+        ->and($script)->not->toContain('composer-setup.php');
+});
+
 it('stops the TALL setup when migrations or seeding fail', function (): void {
     $script = (string) file_get_contents(base_path('scripts/resources/tall.sh'));
     $installer = (string) file_get_contents(base_path('scripts/install.sh'));

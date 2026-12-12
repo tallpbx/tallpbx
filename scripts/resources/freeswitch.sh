@@ -707,9 +707,10 @@ install_freeswitch_source_dependencies() {
     apt_get_with_lock_wait update
     apt_get_with_lock_wait install -y autoconf automake build-essential cmake curl flac g++ git \
         libavformat-dev libswscale-dev libcurl4-openssl-dev libedit-dev libgdbm-dev libjpeg-dev \
-        libldns-dev liblua5.2-dev libmemcached-dev libmp3lame-dev libmpg123-dev \
+        libldns-dev liblua5.2-dev libmemcached-dev libminiupnpc-dev libmp3lame-dev libmpg123-dev \
+        libnatpmp-dev \
         libncurses-dev libopus-dev libpcre2-dev libperl-dev libpq-dev libmariadb-dev libshout3-dev \
-        libsndfile1-dev libspeex-dev libspeexdsp-dev libsqlite3-dev libssl-dev \
+        libsndfile1-dev libspeex-dev libspeexdsp-dev libsqlite3-dev libsrtp2-dev libssl-dev \
         libtiff-dev libtool libtool-bin libuv1-dev libvpx-dev libhiredis-dev make \
         nasm pkg-config sox swig uuid-dev wget yasm
 }
