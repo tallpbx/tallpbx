@@ -24,7 +24,7 @@
                 </div>
                 <div class="form-control">
                     <label for="extension" class="label justify-start gap-2 text-sm font-medium">
-                        {{ __('admin.ivr_editor_extension') }}
+                        {{ __('admin.ivr_menu_extension') }}
                         <x-tooltip :tip="__('admin.ivr_editor_extension_help')" position="right">
                             <x-heroicon-o-information-circle class="h-4 w-4 cursor-help text-base-content/60" />
                         </x-tooltip>

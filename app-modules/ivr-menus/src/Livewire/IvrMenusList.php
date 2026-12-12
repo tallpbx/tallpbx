@@ -5,21 +5,18 @@ declare(strict_types=1);
 namespace Modules\IvrMenus\Livewire;
 
 use App\Support\BaseListComponent;
-use Illuminate\Database\Eloquent\Collection;
+use App\Support\PanelActor;
+use Illuminate\Contracts\View\View;
 use Modules\IvrMenus\Models\IvrMenu;
 use Modules\IvrMenus\Services\IvrMenuServiceInterface;
 use RuntimeException;
 
 /**
  * Livewire component for listing IVR menus with delete capability.
- * Displays all IVR menus ordered by name and shows their
- * enabled/disabled status, timeout, and digit length settings.
+ * Displays extensions, option counts, and settings for the available menus.
  */
 class IvrMenusList extends BaseListComponent
 {
-    /** @var Collection<int, IvrMenu> */
-    public Collection $menus;
-
     public ?string $pendingDeletionId = null;
 
     public string $pendingDeletionName = '';
@@ -36,24 +33,17 @@ class IvrMenusList extends BaseListComponent
         $this->ivrMenuService = $ivrMenuService;
     }
 
-    /**
-     * Load all IVR menus on component initialization.
-     */
-    public function mount(): void
-    {
-        $this->loadMenus();
-    }
-
-    /**
-     * Fetch all IVR menus ordered by name with their options count.
-     */
-    private function loadMenus(): void
+    /** Query menu counts on each render so they remain available across Livewire requests. */
+    public function render(): View
     {
         $query = $this->isAdminGuard()
             ? IvrMenu::withoutGlobalScope('tenant')
             : IvrMenu::query();
 
-        $this->menus = $query->withCount('options')->orderBy('name')->get();
+        return parent::render()->with([
+            'menus' => $query->withCount('options')->orderBy('name')->get(),
+            'canDelete' => PanelActor::can('ivr-menus.delete'),
+        ]);
     }
 
     /**
@@ -61,8 +51,7 @@ class IvrMenusList extends BaseListComponent
      */
     public function deleteMenu(string $menuId): void
     {
-        $menu = IvrMenu::withoutGlobalScope('tenant')->findOrFail($menuId);
-        $this->assertCanAccessTenantRecord($menu);
+        $menu = $this->menuForDeletion($menuId);
 
         try {
             $this->ivrMenuService->delete($menu);
@@ -73,16 +62,14 @@ class IvrMenusList extends BaseListComponent
         }
 
         $this->cancelMenuDeletion();
-        $this->loadMenus();
-        $this->showSuccess('IVR menu deleted.');
+        $this->showSuccess(__('admin.ivr_menu_deleted'));
         $this->dispatch('menu-deleted');
     }
 
     /** Open the shared destructive-action confirmation for one IVR menu. */
     public function confirmMenuDeletion(string $menuId): void
     {
-        $menu = IvrMenu::withoutGlobalScope('tenant')->findOrFail($menuId);
-        $this->assertCanAccessTenantRecord($menu);
+        $menu = $this->menuForDeletion($menuId);
         $this->pendingDeletionId = $menu->id;
         $this->pendingDeletionName = $menu->name;
         $this->deleteError = null;
@@ -94,5 +81,16 @@ class IvrMenusList extends BaseListComponent
         $this->pendingDeletionId = null;
         $this->pendingDeletionName = '';
         $this->deleteError = null;
+    }
+
+    /** Authorize both the confirmation and the deletion against the selected menu. */
+    private function menuForDeletion(string $menuId): IvrMenu
+    {
+        abort_unless(PanelActor::can('ivr-menus.delete'), 403);
+
+        $menu = IvrMenu::withoutGlobalScope('tenant')->findOrFail($menuId);
+        $this->assertCanAccessTenantRecord($menu);
+
+        return $menu;
     }
 }
