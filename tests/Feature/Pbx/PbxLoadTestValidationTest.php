@@ -110,6 +110,8 @@ describe('pbx load test scripts and scenarios', function (): void {
             ->and($script)->toContain('tools/sipp/uac-media-server-hangup.xml')
             ->and($script)->toContain('MEDIA_FLOW')
             ->and($script)->toContain('--include-media-fixtures')
+            ->and($script)->toContain('--include-ivr-fixtures')
+            ->and($script)->toContain('uac-ivr-queue.xml')
             ->and($script)->toContain('-mi')
             ->and($script)->toContain('-mp')
             ->and($script)->toContain('pbx:load-test:seed')
@@ -133,6 +135,7 @@ describe('pbx load test scripts and scenarios', function (): void {
         'uac-extension-capacity.xml',
         'uac-extension.xml',
         'uac-follow-me.xml',
+        'uac-ivr-queue.xml',
         'uac-media-client-hangup.xml',
         'uac-media-server-hangup.xml',
         'uac-outbound.xml',
@@ -295,8 +298,42 @@ describe('pbx load test seed command', function (): void {
         expect($queue->music_on_hold)->toBe('local_stream://moh')
             ->and($queue->enabled)->toBeTrue()
             ->and($menu->greeting)->toBe('$${sounds_dir}/en/us/callie/ivr/8000/ivr-thank_you_for_calling.wav')
+            ->and($menu->extension)->toBe('2600')
+            ->and($menu->legacy_name)->toBe('load_test_announcement')
+            ->and($menu->options()->count())->toBe(0)
             ->and($menu->timeout)->toBe(3)
             ->and($menu->enabled)->toBeTrue();
+    });
+
+    it('owns the interactive IVR separately and restores its queue mapping on a repeated seed', function (): void {
+        $options = [
+            '--tenant' => 'load-test-ivr',
+            '--domain' => 'load-ivr.test',
+            '--output' => PBX_LOAD_TEST_CSV_PATH,
+            '--include-ivr-fixtures' => true,
+        ];
+        $this->artisan('pbx:load-test:seed', $options)->assertSuccessful();
+
+        $tenant = Tenant::where('slug', 'load-test-ivr')->sole();
+        $menus = IvrMenu::withoutGlobalScope('tenant')->where('tenant_id', $tenant->id);
+        $announcement = (clone $menus)->where('extension', '2600')->sole();
+        $interactive = (clone $menus)->where('extension', '2601')->sole();
+        $queue = Queue::withoutGlobalScope('tenant')->where('tenant_id', $tenant->id)->where('name', 'load_test_moh')->sole();
+
+        expect($announcement->options()->count())->toBe(0)
+            ->and($interactive->options()->sole())->digit->toBe('1')->action->toBe('queue')->action_data->toBe($queue->id);
+
+        $this->artisan('pbx:load-test:seed', $options + ['--ivr-queue-digit' => '9'])->assertSuccessful();
+        expect($interactive->options()->sole()->digit)->toBe('9');
+
+        $this->artisan('pbx:load-test:seed', $options)->assertSuccessful();
+        expect($interactive->options()->sole()->digit)->toBe('1')
+            ->and($menus->count())->toBe(2);
+
+        unset($options['--include-ivr-fixtures']);
+        $this->artisan('pbx:load-test:seed', $options + ['--include-media-fixtures' => true])->assertSuccessful();
+        $this->assertModelMissing($interactive);
+        $this->assertModelExists($announcement);
     });
 
     it('clears synthetic extended and media fixtures when re-seeding baseline load data', function (): void {

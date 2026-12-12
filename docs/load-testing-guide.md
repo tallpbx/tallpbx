@@ -400,6 +400,21 @@ EXTENDED=1 PBX_HOST=<PBX_IP> LOAD_GENERATOR_IP=<GEN_IP> load-testing/scripts/pbx
 
 A successful run exits `0` and writes `summary.md`, CSV timings, and error logs to `storage/app/load-tests/sipp-e2e-*` in the generator's checkout by default.
 
+### Functional IVR verification
+
+Run this mode from the TallPBX checkout on a test PBX, where the runner can reach the configured FreeSWITCH event socket and the test tenant's database. Use SIPp with `play_dtmf` support, the English Callie sounds, and the IVR Menus and Call Centers modules.
+
+```bash
+IVR_FLOW=1 PBX_HOST=<PBX_IP> LOAD_GENERATOR_IP=<GEN_IP> \
+  DOMAIN=<SIP_REALM> bash load-testing/scripts/pbx-sipp-validate.sh
+```
+
+The runner seeds a dedicated `load-test-ivr` tenant by default. The announcement at `2600` must play once and send a SIP BYE. The interactive menu at `2601` negotiates RTP telephone events and receives digit `1`. The event observer must see that digit and a `member-queue-start` event for the exact `load_test_moh` queue and the same SIP call. The SIP dialog alone cannot satisfy that assertion. This mode runs separately from the capacity benchmark and the extended media suite.
+
+To run the negative control, seed the same tenant and realm with `--include-ivr-fixtures --ivr-queue-digit=9`, then repeat the command with `SKIP_SEED=1`. The expected result is a successful SIP dialog with digit `1` recorded, a failed queue assertion, and a nonzero runner exit. Re-run with normal seeding to restore the mapping to digit `1`.
+
+Keep `summary.md`, the `ivr-*.events` files, and the SIPp signaling traces from both runs. The summary records the harness commit and separate SIP and event verdicts. The event files record the switch version and the call and channel identifiers used for correlation. The run directory also contains synthetic SIP credentials, so keep it private. [SIPp media actions](https://sipp.readthedocs.io/en/latest/scenarios/actions.html#media-rtp-commands) · [FreeSWITCH call queues](https://developer.signalwire.com/freeswitch/applications/call-queues/)
+
 ### Runner Configuration Variables
 
 | Environment Variable | Default | Purpose |

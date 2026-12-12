@@ -21,7 +21,12 @@ if [[ "${1:-}" == "--fingerprint" ]]; then
   exit
 fi
 LOAD_GENERATOR_IP="${LOAD_GENERATOR_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
-TENANT="${TENANT:-load-test-beta}"
+IVR_FLOW="${IVR_FLOW:-0}"
+if [[ "${IVR_FLOW}" == "1" ]]; then
+  TENANT="${TENANT:-load-test-ivr}"
+else
+  TENANT="${TENANT:-load-test-beta}"
+fi
 # Default to the configured PBX realm; an empty value omits --domain entirely
 # so the seeder falls back to FS_DEFAULT_SIP_REALM instead of a literal realm
 # that would make every generated REGISTER fail.
@@ -55,6 +60,7 @@ MEDIA_CAPTURE_INTERFACE="${MEDIA_CAPTURE_INTERFACE:-any}"
 MEDIA_RECORDING_DESTINATION="${MEDIA_RECORDING_DESTINATION:-*732}"
 MEDIA_MOH_DESTINATION="${MEDIA_MOH_DESTINATION:-load_test_moh}"
 MEDIA_ANNOUNCEMENT_DESTINATION="${MEDIA_ANNOUNCEMENT_DESTINATION:-load_test_announcement}"
+IVR_UAC_PORT="${IVR_UAC_PORT:-5120}"
 EXTENDED="${EXTENDED:-0}"
 EXTENDED_UAS_PORT="${EXTENDED_UAS_PORT:-5090}"
 EXTENDED_UAC_LOCAL_PORT="${EXTENDED_UAC_LOCAL_PORT:-5100}"
@@ -87,6 +93,13 @@ if ! command -v sipp >/dev/null 2>&1; then
   exit 127
 fi
 
+if [[ "${IVR_FLOW}" == "1" ]]; then
+  if [[ -n "${BENCHMARK_ATTEMPT:-}" || "${EXTENDED}" == "1" || "${MEDIA_FLOW}" == "1" ]]; then
+    echo "Run IVR_FLOW separately from benchmark, extended, and media runs." >&2
+    exit 2
+  fi
+  umask 077
+fi
 mkdir -p "${RUN_DIR}"
 
 if [[ -n "${BENCHMARK_ATTEMPT:-}" ]]; then
@@ -128,7 +141,7 @@ for required_file in "${REGISTER_SCENARIO}" "${UAC_SCENARIO}" "${OUTBOUND_UAC_SC
   fi
 done
 
-if [[ "${SKIP_SEED}" != "1" && ( "${FORCE_SEED}" == "1" || ! -f "${CSV_ABSOLUTE}" || "${MEDIA_FLOW}" == "1" ) ]]; then
+if [[ "${SKIP_SEED}" != "1" && ( "${FORCE_SEED}" == "1" || ! -f "${CSV_ABSOLUTE}" || "${MEDIA_FLOW}" == "1" || "${IVR_FLOW}" == "1" ) ]]; then
   seed_args=(
     php artisan pbx:load-test:seed
     "--tenant=${TENANT}"
@@ -148,6 +161,9 @@ if [[ "${SKIP_SEED}" != "1" && ( "${FORCE_SEED}" == "1" || ! -f "${CSV_ABSOLUTE}
 
   if [[ "${MEDIA_FLOW}" == "1" ]]; then
     seed_args+=(--include-media-fixtures)
+  fi
+  if [[ "${IVR_FLOW}" == "1" ]]; then
+    seed_args+=(--include-ivr-fixtures)
   fi
 
   if [[ "${EXTENDED}" == "1" ]]; then
@@ -181,6 +197,10 @@ awk -F';' -v realm="${DOMAIN}" 'BEGIN { OFS = ";" } NR == 1 { print; next } { if
   echo "- Seed skipped: ${SKIP_SEED}"
   echo "- Media flow enabled: ${MEDIA_FLOW}"
   echo "- Extended parity scenarios: ${EXTENDED}"
+  if [[ "${IVR_FLOW}" == "1" ]]; then
+    echo "- IVR functional check: announcement 2600 and interactive menu 2601"
+    echo "- Harness commit: $(git rev-parse HEAD)"
+  fi
   if [[ "${MEDIA_FLOW}" == "1" ]]; then
     echo "- Media rate/limit/count: ${MEDIA_CALL_RATE}/${MEDIA_MAX_SIMULTANEOUS}/${MEDIA_CALLS}"
     echo "- Media destinations: recording=${MEDIA_RECORDING_DESTINATION}, moh=${MEDIA_MOH_DESTINATION}, announcement=${MEDIA_ANNOUNCEMENT_DESTINATION}"
@@ -191,7 +211,7 @@ awk -F';' -v realm="${DOMAIN}" 'BEGIN { OFS = ";" } NR == 1 { print; next } { if
   echo
 } > "${RUN_DIR}/summary.md"
 
-if command -v fs_cli >/dev/null 2>&1; then
+if [[ "${IVR_FLOW}" != "1" ]] && command -v fs_cli >/dev/null 2>&1; then
   {
     fs_cli -x status || true
     fs_cli -x "show channels count" || true
@@ -227,6 +247,48 @@ write_media_csv() {
   awk -F';' -v destination="${destination}" -v realm="${DOMAIN}" 'BEGIN { OFS = ";" } NR == 1 { print; next } { if (realm != "") $3 = realm; print $0, "[authentication username="$1" password="$2"]", destination }' \
     "${CSV_ABSOLUTE}" > "${output}"
 }
+
+run_ivr_call() {
+  local kind="$1" destination="$2" scenario="$3" port="$4" media_port="$5"
+  local csv="${RUN_DIR}/ivr-${kind}.csv"
+  local evidence="${RUN_DIR}/ivr-${kind}.events"
+  local call_id="tallpbx-ivr-${kind}-$(date +%s)-${BASHPID}@lab"
+  local observer_pid sip_status=0 event_status=0
+
+  write_media_csv "${destination}" "${csv}"
+  timeout 28 php "${LOAD_TESTING_DIR}/scripts/tools/observe-ivr-call.php" \
+    "${TENANT}" "${call_id}" "${kind}" > "${evidence}" 2>&1 &
+  observer_pid="$!"
+  for _ in {1..50}; do
+    if grep -q '^ready ' "${evidence}" || ! kill -0 "${observer_pid}" 2>/dev/null; then
+      break
+    fi
+    sleep 0.1
+  done
+  if ! grep -q '^ready ' "${evidence}"; then
+    kill "${observer_pid}" 2>/dev/null || true
+    wait "${observer_pid}" 2>/dev/null || true
+    echo "- ivr-${kind}: event observer failed to start. See ${evidence}." | tee -a "${RUN_DIR}/summary.md"
+    return 2
+  fi
+
+  run_step "ivr-${kind}-sip" timeout 18 sipp "${PBX_HOST}:${PBX_PORT}" \
+    -nostdin -sf "${scenario}" -inf "${csv}" -cid_str "${call_id}" \
+    -i "${LOAD_GENERATOR_IP}" -mi "${LOAD_GENERATOR_IP}" -p "${port}" -mp "${media_port}" -rtp_echo \
+    -m 1 -r 1 -l 1 -recv_timeout 10000 -trace_msg -trace_err -trace_stat || sip_status=$?
+  wait "${observer_pid}" || event_status=$?
+
+  printf -- '- ivr-%s verdict: SIP=%s, event assertion=%s (%s)\n' \
+    "${kind}" "${sip_status}" "${event_status}" "${evidence}" | tee -a "${RUN_DIR}/summary.md"
+  [[ "${sip_status}" == "0" && "${event_status}" == "0" ]]
+}
+
+if [[ "${IVR_FLOW}" == "1" ]]; then
+  run_ivr_call announcement 2600 "${MEDIA_SERVER_HANGUP_SCENARIO}" "${IVR_UAC_PORT}" "${MEDIA_RTP_PORT}"
+  run_ivr_call queue 2601 "${LOAD_TESTING_DIR}/tools/sipp/uac-ivr-queue.xml" "$((IVR_UAC_PORT + 2))" "$((MEDIA_RTP_PORT + 2))"
+  echo "SIPp IVR validation artifacts: ${RUN_DIR}"
+  exit
+fi
 
 start_media_capture() {
   local name="$1"

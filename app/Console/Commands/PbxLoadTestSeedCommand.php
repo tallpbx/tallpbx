@@ -50,6 +50,8 @@ use Modules\Voicemails\Models\Voicemail;
     {--sipp-port=5088 : SIPp UAS port used by the simulated outbound gateway}
     {--output=storage/app/load-tests/sipp-users.csv : CSV path written for SIPp injection}
     {--include-media-fixtures : Seed queue and IVR destinations used by optional SIPp/RTP media-flow validation}
+    {--include-ivr-fixtures : Seed the announcement and interactive IVRs for functional SIP validation}
+    {--ivr-queue-digit=1 : Map the synthetic interactive IVR queue to this digit for the positive or negative control}
     {--include-extended-fixtures : Seed ring groups, voicemail, call-forwards, time-conditions, follow-me, conferences, emergency, and call-blocks for extended SIPp scenario coverage}
     {--reset : Delete the synthetic tenant before recreating it}')]
 #[Description('Create repeatable PBX data and SIPp CSV credentials for beta call-load testing')]
@@ -99,11 +101,21 @@ class PbxLoadTestSeedCommand extends Command
         $sippHost = $this->stringOption('sipp-host');
         $sippPort = $this->integerOption('sipp-port', minimum: 1, maximum: 65535);
         $output = $this->stringOption('output');
-        $includeMediaFixtures = (bool) $this->option('include-media-fixtures');
+        $includeIvrFixtures = (bool) $this->option('include-ivr-fixtures');
+        $includeMediaFixtures = $includeIvrFixtures || (bool) $this->option('include-media-fixtures');
+        $ivrQueueDigit = $includeIvrFixtures ? (string) $this->integerOption('ivr-queue-digit', minimum: 0, maximum: 9) : null;
         $includeExtendedFixtures = (bool) $this->option('include-extended-fixtures');
 
+        foreach ($includeIvrFixtures ? [2600, 2601] : ($includeMediaFixtures ? [2600] : []) as $number) {
+            if ($number >= $start && $number < $start + $extensionCount) {
+                $this->error("The requested SIP extension range overlaps IVR fixture {$number}.");
+
+                return self::FAILURE;
+            }
+        }
+
         $reset = (bool) $this->option('reset');
-        $summary = DB::transaction(function () use ($slug, $domain, $extensionCount, $start, $password, $sippHost, $sippPort, $includeMediaFixtures, $includeExtendedFixtures, $tenantDefaults, $dialplanContext, $reset): ?array {
+        $summary = DB::transaction(function () use ($slug, $domain, $extensionCount, $start, $password, $sippHost, $sippPort, $includeMediaFixtures, $ivrQueueDigit, $includeExtendedFixtures, $tenantDefaults, $dialplanContext, $reset): ?array {
             $tenant = Tenant::where('slug', $slug)->lockForUpdate()->first();
             $state = $tenant ? Setting::forTenant($tenant->id)->where('key', self::FIXTURE_STATE_KEY)->first() : null;
 
@@ -134,6 +146,7 @@ class PbxLoadTestSeedCommand extends Command
             $tenant ??= new Tenant(['slug' => $slug]);
             $tenant->fill(['name' => self::TENANT_NAME, 'enabled' => true])->save();
             $fixtures = $state ? json_decode($state->value, true, flags: JSON_THROW_ON_ERROR) : ['media' => [], 'extended' => []];
+            $fixtures['ivr'] ??= [];
 
             /** @var TenantDomain $tenantDomain */
             $tenantDomain = TenantDomain::updateOrCreate(
@@ -232,9 +245,15 @@ class PbxLoadTestSeedCommand extends Command
             );
 
             if ($includeMediaFixtures) {
-                $this->seedMediaFixtures($tenant->id, $fixtures['media']);
+                $queue = $this->seedMediaFixtures($tenant->id, $fixtures['media']);
+                if ($ivrQueueDigit !== null) {
+                    $this->seedInteractiveIvr($tenant->id, $fixtures['ivr'], $queue, $ivrQueueDigit);
+                }
             } else {
                 $this->clearFixtures($tenant->id, $fixtures['media'], self::MEDIA_FIXTURE_MODELS);
+            }
+            if ($ivrQueueDigit === null) {
+                $this->clearFixtures($tenant->id, $fixtures['ivr'], [IvrMenu::class]);
             }
 
             if ($includeExtendedFixtures) {
@@ -274,6 +293,9 @@ class PbxLoadTestSeedCommand extends Command
         $this->components->twoColumnDetail('SIP realm', $domain);
         $this->components->twoColumnDetail('Extensions', (string) count($summary['extension_numbers']));
         $this->components->twoColumnDetail('Media fixtures', $includeMediaFixtures ? 'yes' : 'no');
+        if ($includeIvrFixtures) {
+            $this->components->twoColumnDetail('Interactive IVR queue digit', $ivrQueueDigit);
+        }
         $this->components->twoColumnDetail('Extended fixtures', $includeExtendedFixtures ? 'yes' : 'no');
         $this->components->twoColumnDetail('SIPp CSV', $this->resolveOutputPath($output));
 
@@ -388,9 +410,9 @@ class PbxLoadTestSeedCommand extends Command
      *
      * @param  array<class-string<Model>, string>  $owned
      */
-    private function seedMediaFixtures(int $tenantId, array &$owned): void
+    private function seedMediaFixtures(int $tenantId, array &$owned): Queue
     {
-        $this->seedFixture(Queue::class, $tenantId, $owned,
+        $queue = $this->seedFixture(Queue::class, $tenantId, $owned,
             [
                 'name' => 'load_test_moh',
             ],
@@ -402,11 +424,12 @@ class PbxLoadTestSeedCommand extends Command
             ],
         );
 
-        $this->seedFixture(IvrMenu::class, $tenantId, $owned,
+        $announcement = $this->seedFixture(IvrMenu::class, $tenantId, $owned,
             [
                 'name' => 'load_test_announcement',
             ],
             [
+                'extension' => '2600',
                 'greeting' => '$${sounds_dir}/en/us/callie/ivr/8000/ivr-thank_you_for_calling.wav',
                 'timeout' => 3,
                 'max_failures' => 1,
@@ -415,6 +438,38 @@ class PbxLoadTestSeedCommand extends Command
                 'enabled' => true,
             ],
         );
+        $announcement->forceFill(['legacy_name' => 'load_test_announcement'])->save();
+        $announcement->options()->delete();
+
+        return $queue;
+    }
+
+    /**
+     * Own the interactive IVR separately from the benchmark announcement.
+     *
+     * @param  array<class-string<Model>, string>  $owned
+     */
+    private function seedInteractiveIvr(int $tenantId, array &$owned, Queue $queue, string $digit): void
+    {
+        $menu = $this->seedFixture(IvrMenu::class, $tenantId, $owned, ['name' => 'load_test_interactive'], [
+            'extension' => '2601',
+            'greeting' => 'silence_stream://250',
+            'timeout' => 4,
+            'inter_digit_timeout' => 1,
+            'max_failures' => 1,
+            'max_timeouts' => 1,
+            'digit_length' => 1,
+            'enabled' => true,
+        ]);
+
+        $menu->options()->where('digit', '!=', $digit)->delete();
+        $menu->options()->updateOrCreate(['digit' => $digit], [
+            'action' => 'queue',
+            'action_data' => $queue->id,
+            'enabled' => true,
+            'return_to_menu' => false,
+            'order' => 0,
+        ]);
     }
 
     /**
@@ -611,10 +666,13 @@ class PbxLoadTestSeedCommand extends Command
     /**
      * Create or update an optional record owned by this tenant's load-test seeder.
      *
-     * @param  class-string<Model>  $model
+     * @template TModel of Model
+     *
+     * @param  class-string<TModel>  $model
      * @param  array<class-string<Model>, string>  $owned
      * @param  array<string, mixed>  $identity
      * @param  array<string, mixed>  $attributes
+     * @return TModel
      */
     private function seedFixture(string $model, int $tenantId, array &$owned, array $identity, array $attributes): Model
     {
