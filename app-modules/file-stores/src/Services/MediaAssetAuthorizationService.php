@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Modules\FileStores\Services;
 
-use App\Models\Admin;
 use App\Models\User;
-use Illuminate\Support\Facades\Auth;
+use App\Services\TenantManager;
+use App\Support\PanelActor;
 use Modules\FileStores\Enums\MediaAssetStatus;
 use Modules\FileStores\Enums\MediaCategory;
 use Modules\FileStores\Models\MediaAsset;
@@ -43,22 +43,19 @@ class MediaAssetAuthorizationService
             abort(404);
         }
 
-        $permission = self::CategoryPermissions[$asset->category->value];
-        $admin = Auth::guard('admin')->user();
+        $actor = PanelActor::resolve();
+        abort_if($actor === null, 404);
 
-        if ($admin instanceof Admin) {
-            abort_unless($admin->hasPermission($permission), 403);
-
-            return $asset;
+        if ($actor instanceof User) {
+            $activeTenantId = app(TenantManager::class)->getTenantId();
+            abort_unless($activeTenantId === (string) $asset->tenant_id, 404);
+            abort_unless(
+                $actor->tenants()->whereKey($activeTenantId)->where('tenants.enabled', true)->exists(),
+                404,
+            );
         }
 
-        $user = Auth::guard('web')->user();
-
-        if (! $user instanceof User || ! $user->isInTenant($asset->tenant_id)) {
-            abort(404);
-        }
-
-        abort_unless($user->hasPermission($permission), 403);
+        abort_unless($actor->hasPermission(self::CategoryPermissions[$asset->category->value]), 403);
 
         return $asset;
     }

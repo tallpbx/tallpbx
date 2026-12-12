@@ -27,7 +27,7 @@ Route::prefix('panel')
 
 Route::prefix('panel')
     ->name('panel.')
-    ->middleware(['web', 'auth.panel', 'throttle:60,1'])
+    ->middleware(['web', 'auth.panel:preserve-context', 'throttle:60,1'])
     ->group(function (): void {
         Route::get('/media-assets/{mediaAssetId}/stream', [MediaStreamController::class, 'stream'])
             ->name('media-assets.stream');

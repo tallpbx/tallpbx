@@ -35,6 +35,9 @@ Older releases (1.0.0 through 4.2.1) are archived in [docs/changelog/CHANGELOG-1
 - Load tests now measure actual CPU sampling time and verify FreeSWITCH logging after handler switches. The seeder protects existing tenants and removes only optional fixtures it created.
 - The installer checks FreeSWITCH's reply when activating `mod_json_cdr` and verifies that the module is loaded before reporting success.
 
+### Security
+- Media playback and downloads for tenant users now require access to the active, enabled tenant and permission to view that media category. The same checks apply while an administrator impersonates a tenant user.
+
 ## [5.4.0] - 2026-11-17
 
 ### Added

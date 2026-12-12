@@ -26,10 +26,18 @@ class ScopeTenant
     /**
      * Handle an incoming request and apply the tenant scope.
      */
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, bool $preserveSelection = false): Response
     {
         $context = app(TenantContext::class);
         $tenant = $context->resolve();
+
+        if ($preserveSelection && $request->session()->has('selected_tenant_id')) {
+            abort_if(
+                $tenant === null || (string) $tenant->id !== (string) $request->session()->get('selected_tenant_id'),
+                403,
+                'The selected tenant is unavailable.',
+            );
+        }
 
         if ($tenant !== null) {
             if (! $this->verifyTenantAccess($request, (string) $tenant->id)) {

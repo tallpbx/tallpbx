@@ -7,7 +7,9 @@ use App\Models\Group;
 use App\Models\Permission;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\ImpersonationService;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 use Modules\FileStores\Enums\MediaAssetStatus;
 use Modules\FileStores\Enums\MediaCategory;
 use Modules\FileStores\Models\FileStore;
@@ -15,7 +17,7 @@ use Modules\FileStores\Models\MediaAsset;
 use Modules\FileStores\Services\MediaStorageServiceInterface;
 
 beforeEach(function (): void {
-    $this->root = storage_path('framework/testing/media-streams');
+    $this->root = storage_path('framework/testing/media-streams/'.Str::uuid());
     File::ensureDirectoryExists($this->root.'/files');
     $this->tenant = Tenant::factory()->create();
     $this->otherTenant = Tenant::factory()->create();
@@ -41,22 +43,111 @@ afterEach(function (): void {
     File::deleteDirectory($this->root);
 });
 
-it('streams an available local asset to an authorized member of its tenant', function (): void {
+it('serves an available local asset to an authorized member of its active tenant', function (string $endpoint, bool $impersonating): void {
     $user = User::factory()->create();
     $user->tenants()->attach($this->tenant, ['role' => 'admin', 'primary' => true]);
     ($this->grantCallRecordingsView)($user, $this->tenant);
     File::put($this->root.'/files/call.wav', 'local media');
     $asset = createMediaStreamAsset($this, ['object_key' => 'files/call.wav']);
 
-    $response = $this->actingAs($user)
-        ->withSession(['selected_tenant_id' => (string) $this->tenant->id])
-        ->get(route('panel.media-assets.stream', $asset));
+    if ($impersonating) {
+        $admin = grantAdminPermissions(permissions: ['admin.impersonate']);
+        $this->actingAs($admin, 'admin')
+            ->withSession([ImpersonationService::SESSION_ORIGINAL_ADMIN_ID => $admin->id]);
+    }
 
+    $response = $this->actingAs($user, 'web')
+        ->withSession(['selected_tenant_id' => (string) $this->tenant->id])
+        ->get(route("panel.media-assets.{$endpoint}", $asset));
+
+    $disposition = $endpoint === 'stream' ? 'inline' : 'attachment';
     $response->assertOk()
         ->assertHeader('Content-Type', 'audio/wav')
-        ->assertHeader('Content-Disposition', 'inline; filename=call.wav');
+        ->assertHeader('Content-Disposition', "{$disposition}; filename=call.wav");
     expect($response->streamedContent())->toBe('local media');
-});
+})->with(['stream', 'download'])->with(['tenant' => [false], 'impersonating' => [true]]);
+
+it('denies media outside the effective actor’s authorization', function (string $endpoint, bool $impersonating, string $condition, int $status): void {
+    File::put($this->root.'/files/call.wav', 'local media');
+    $asset = createMediaStreamAsset($this, $condition === 'unassigned asset tenant'
+        ? ['tenant_id' => $this->otherTenant->id]
+        : []);
+    $user = User::factory()->create();
+    $user->tenants()->attach($this->tenant, ['role' => 'member', 'primary' => true]);
+    $selected = $this->tenant;
+
+    if ($condition !== 'missing permission') {
+        ($this->grantCallRecordingsView)($user, $this->tenant);
+    }
+
+    if (in_array($condition, ['other assigned tenant', 'disabled selection'], true)) {
+        $user->tenants()->attach($this->otherTenant);
+        $selected = $this->otherTenant;
+        ($this->grantCallRecordingsView)($user, $selected);
+    }
+
+    if ($condition === 'disabled selection') {
+        $selected->update(['enabled' => false]);
+    }
+
+    if ($condition === 'removed membership') {
+        $user->tenants()->detach($this->tenant);
+    }
+
+    if ($condition === 'no enabled tenant') {
+        $this->tenant->update(['enabled' => false]);
+        $selected = null;
+    }
+
+    if ($impersonating) {
+        $admin = grantAdminPermissions(permissions: ['admin.impersonate', 'call-recordings.view']);
+        $this->actingAs($admin, 'admin')
+            ->withSession([ImpersonationService::SESSION_ORIGINAL_ADMIN_ID => $admin->id]);
+    }
+
+    $this->actingAs($user, 'web');
+    if ($selected !== null) {
+        $this->withSession(['selected_tenant_id' => (string) $selected->id]);
+    }
+
+    $this->get(route("panel.media-assets.{$endpoint}", $asset))
+        ->assertStatus($status)
+        ->assertHeaderMissing('Content-Disposition');
+})->with(['stream', 'download'])
+    ->with(['tenant' => [false], 'impersonating' => [true]])
+    ->with([
+        'other assigned tenant' => ['other assigned tenant', 404],
+        'unassigned asset tenant' => ['unassigned asset tenant', 404],
+        'disabled selection' => ['disabled selection', 403],
+        'removed membership' => ['removed membership', 403],
+        'no enabled tenant' => ['no enabled tenant', 403],
+        'missing permission' => ['missing permission', 403],
+    ]);
+
+it('never serves media after an impersonation participant becomes disabled', function (string $endpoint, bool $disableSupervisor): void {
+    File::put($this->root.'/files/call.wav', 'local media');
+    $admin = grantAdminPermissions(permissions: ['admin.impersonate', 'call-recordings.view']);
+    $user = User::factory()->create();
+    $user->tenants()->attach($this->tenant);
+    ($this->grantCallRecordingsView)($user, $this->tenant);
+    ($disableSupervisor ? $admin : $user)->update(['enabled' => false]);
+    $asset = createMediaStreamAsset($this);
+
+    $response = $this->actingAs($admin, 'admin')->actingAs($user, 'web')
+        ->withSession([
+            ImpersonationService::SESSION_ORIGINAL_ADMIN_ID => $admin->id,
+            ImpersonationService::SESSION_TARGET_USER_ID => $user->id,
+            'selected_tenant_id' => (string) $this->tenant->id,
+        ])
+        ->get(route("panel.media-assets.{$endpoint}", $asset));
+
+    if ($disableSupervisor) {
+        $response->assertRedirect(route('panel.login'));
+    } else {
+        $response->assertForbidden();
+    }
+    $response->assertHeaderMissing('Content-Disposition');
+})->with(['stream', 'download'])->with(['supervisor' => [true], 'target' => [false]]);
 
 it('serves svg media types as generic binary downloads', function (): void {
     $user = User::factory()->create();
@@ -96,7 +187,7 @@ it('serves html media types as generic binary downloads', function (): void {
     $response->assertOk()->assertHeader('Content-Type', 'application/octet-stream');
 });
 
-it('streams an archived asset through the storage service and closes its stream', function (): void {
+it('serves an archived asset to an authorized administrator and closes its stream', function (string $endpoint): void {
     $admin = Admin::factory()->create();
     ($this->grantCallRecordingsView)($admin);
     $asset = createMediaStreamAsset($this, ['file_store_id' => FileStore::query()->create([
@@ -112,13 +203,14 @@ it('streams an archived asset through the storage service and closes its stream'
     app()->instance(MediaStorageServiceInterface::class, $storage);
 
     $response = $this->actingAs($admin, 'admin')
-        ->get(route('panel.media-assets.download', $asset));
+        ->get(route("panel.media-assets.{$endpoint}", $asset));
 
+    $disposition = $endpoint === 'stream' ? 'inline' : 'attachment';
     $response->assertOk()
-        ->assertHeader('Content-Disposition', 'attachment; filename=call.wav');
+        ->assertHeader('Content-Disposition', "{$disposition}; filename=call.wav");
     expect($response->streamedContent())->toBe('remote media')
         ->and(is_resource($stream))->toBeFalse();
-});
+})->with(['stream', 'download']);
 
 it('returns not found when a tenant user requests another tenant’s asset', function (): void {
     $user = User::factory()->create();
@@ -132,13 +224,14 @@ it('returns not found when a tenant user requests another tenant’s asset', fun
         ->assertNotFound();
 });
 
-it('requires the category view permission for administrators', function (): void {
+it('requires the category view permission for administrators', function (string $endpoint): void {
     $asset = createMediaStreamAsset($this);
 
     $this->actingAs(Admin::factory()->create(), 'admin')
-        ->get(route('panel.media-assets.stream', $asset))
-        ->assertForbidden();
-});
+        ->get(route("panel.media-assets.{$endpoint}", $asset))
+        ->assertForbidden()
+        ->assertHeaderMissing('Content-Disposition');
+})->with(['stream', 'download']);
 
 it('returns not found for unavailable assets', function (): void {
     $admin = Admin::factory()->create();

@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Models\Admin;
+use App\Models\User;
 use App\Services\ImpersonationService;
 use App\Services\ImpersonationServiceInterface;
+use App\Support\PanelActor;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -29,8 +31,10 @@ class AuthPanelMiddleware
     /**
      * Handle an incoming request.
      */
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, ?string $contextMode = null): Response
     {
+        $preserveContext = $contextMode === 'preserve-context';
+
         // The stop action stays reachable so a supervisor can always end an
         // impersonation, even when the target or the supervisor is disabled.
         if ($request->routeIs('panel.impersonation.stop') && (Auth::guard('admin')->check() || app(ImpersonationServiceInterface::class)->isImpersonating())) {
@@ -52,12 +56,15 @@ class AuthPanelMiddleware
                 return redirect()->route('panel.login')->withErrors(['email' => __('auth.disabled')]);
             }
 
+            // Sensitive requests must finish under the identity that started them.
+            abort_if($preserveContext && ! (PanelActor::resolve() instanceof User), 403);
+
             // A disabled target ends only the impersonation; the administrator
             // continues in their own session.
             if (Auth::guard('web')->user()?->enabled === false) {
                 app(ImpersonationServiceInterface::class)->stop();
             } else {
-                return app(ScopeTenant::class)->handle($request, $next);
+                return app(ScopeTenant::class)->handle($request, $next, $preserveContext);
             }
         }
 
@@ -81,7 +88,7 @@ class AuthPanelMiddleware
         }
 
         if (Auth::guard('web')->check()) {
-            return app(ScopeTenant::class)->handle($request, $next);
+            return app(ScopeTenant::class)->handle($request, $next, $preserveContext);
         }
 
         // No authenticated session on either guard — redirect to admin login.
