@@ -6,7 +6,7 @@ The application routing code was unchanged across the tested commits. The initia
 
 ## Build provenance
 
-Task 0 of the implementation plan captured the authenticated XML-curl request shape on FreeSWITCH `1.11.5-release` (build `4bd5e80854`) and asked Task 7 to use the same build. The functional matrix below ran on FreeSWITCH `1.11.4-dev` (build `b791f28d01`), which was the isolated lab switch available when the matrix was assembled. The IVR application and the `mod_xml_curl` request contract are the same 1.11 line, but the verdicts below certify `1.11.4-dev`, not `1.11.5-release`. Re-run the matrix on `1.11.5-release` before making a build-specific parity claim for that release; until then, treat the results as 1.11.4-dev evidence.
+Task 0 of the implementation plan captured the authenticated XML-curl request shape on FreeSWITCH `1.11.5-release` (build `4bd5e80854`) and asked Task 7 to use the same build. The functional matrix below ran on FreeSWITCH `1.11.4-dev` (build `b791f28d01`), which was the isolated lab switch available when the matrix was assembled. The IVR application and the `mod_xml_curl` request contract are the same 1.11 line, so the verdicts below certify `1.11.4-dev` behavior. On 2026-12-14 the maintainer explicitly accepted this `1.11.4-dev` evidence for the v5.5.0 IVR parity claim. The `1.11.5-release` behavior remains unverified; re-run the matrix on that build before making a build-specific claim for it.
 
 ## Call verdicts
 

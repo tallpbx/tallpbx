@@ -92,8 +92,8 @@ traceable.
 
 ## Completed verification record — v5.5.0
 
-Recorded 2026-12-13. The v5.5.0 changelog and release notes were prepared on
-2026-12-12; the release is not tagged.
+Recorded 2026-12-13; the evidence was accepted and the release tagged on
+2026-12-14. The v5.5.0 changelog and release notes were prepared on 2026-12-12.
 
 | Item | Value |
 | --- | --- |
@@ -115,11 +115,14 @@ Notes:
 - This verification record is a docs-only commit that follows the tested code
 tree; the code is unchanged. If the release is tagged, tag this record commit
 or `59ae851` so the code and the record travel together.
-- No tag has been created. The live matrix currently certifies FreeSWITCH
-`1.11.4-dev`; Task 0 captured the request shape on `1.11.5-release`. Re-run the
-matrix on `1.11.5-release` or explicitly accept the `1.11.4-dev` evidence before
-tagging.
+- `bash scripts/release-notes.sh v5.5.0` printed the v5.5.0 release-notes section
+before tagging.
+- On 2026-12-14 the maintainer explicitly accepted the FreeSWITCH `1.11.4-dev`
+live evidence for the v5.5.0 IVR parity claim. The `1.11.5-release` re-run remains
+future verification, not a release blocker. The tag `v5.5.0` points at this
+acceptance-record commit; the tested code tree is `59ae851`.
 - The live matrix lacks a returning-playback row and a multi-attempt retry
-counter case; both are covered at the XML level.
+counter case; both are covered at the XML level. They are post-release
+verification items, not release blockers.
 - `tests/Browser` was run only for the new IVR journey, not the full browser
 suite; this change does not overhaul navigation.
