@@ -80,10 +80,15 @@ class IvrRuntimeCompiler
     private function compile(IvrMenu $menu, ?array &$numbers): IvrRuntimeMenu
     {
         $options = [];
+        $configuredDigits = [];
         foreach ($menu->options as $option) {
             if (! preg_match('/\A[0-9*#]{1,10}\z/', $option->digit)) {
                 continue;
             }
+
+            // Reserve every enabled configured digit, even when its target is stale,
+            // so a configured option cannot silently become a direct-dial bridge.
+            $configuredDigits[$option->digit] = true;
 
             $kind = IvrDestinationKind::tryFrom($option->action);
             if ($kind === null) {
@@ -105,7 +110,7 @@ class IvrRuntimeCompiler
         $directDial = [];
         if ($menu->direct_dial) {
             $numbers ??= $this->destinations->directDialLegs($menu->tenant_id);
-            $directDial = array_diff_key($numbers, array_column($options, 'digit', 'digit'));
+            $directDial = array_diff_key($numbers, array_column($options, 'digit', 'digit'), $configuredDigits);
         }
 
         return new IvrRuntimeMenu(

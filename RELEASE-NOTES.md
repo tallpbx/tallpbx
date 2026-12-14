@@ -9,7 +9,7 @@ tag uses its section from this file and links to both complete files at that tag
 
 ## v5.5.0 (2026-12-12)
 
-- IVR menus now support dialable extensions, reusable recordings and private prompts, keypad destinations, and separate fallbacks for invalid or missing input. Existing inbound routes can still reach upgraded menus by their original names. Review the [IVR upgrade guide](docs/ivr-menus.md) before switching over custom routes.
+- IVR menus now support dialable extensions, reusable recordings and private prompts, keypad destinations, and separate fallbacks for invalid or missing input. Existing inbound routes can still reach upgraded menus by their original names. A keypad option whose target was removed now follows the invalid-input fallback instead of dialing an extension. Review the [IVR upgrade guide](docs/ivr-menus.md) before switching over custom routes.
 - Tenant media access now follows the active tenant and its permissions, including during administrator impersonation. Call-center queues and conference rooms use distinct runtime identifiers so different tenants can reuse display names.
 - The installer verifies that FreeSWITCH loads call detail recording, applies bounded log retention, and improves SIP call teardown defaults. The Logs page reads recent entries without loading an entire log into memory.
 - The load-testing harness verifies SIP teardown, preserves failed runs for diagnosis, and can validate live IVR routing and announcement playback.

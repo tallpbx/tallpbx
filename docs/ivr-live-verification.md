@@ -4,6 +4,10 @@ The IVR functional checks ran on an isolated local FreeSWITCH instance with its 
 
 The application routing code was unchanged across the tested commits. The initial positive and negative SIPp runs used `fec059f9f17d6477a0d1dfa83c5779140c9aa5a6`. The supplementary matrix finished on `05fdb3a4077d8c9c607352b1c69ab288c6dea543`. The final runner checks, which also require completed announcement audio, used `bede9721a792b5624b73bce1348e434d7247b5a3`.
 
+## Build provenance
+
+Task 0 of the implementation plan captured the authenticated XML-curl request shape on FreeSWITCH `1.11.5-release` (build `4bd5e80854`) and asked Task 7 to use the same build. The functional matrix below ran on FreeSWITCH `1.11.4-dev` (build `b791f28d01`), which was the isolated lab switch available when the matrix was assembled. The IVR application and the `mod_xml_curl` request contract are the same 1.11 line, but the verdicts below certify `1.11.4-dev`, not `1.11.5-release`. Re-run the matrix on `1.11.5-release` before making a build-specific parity claim for that release; until then, treat the results as 1.11.4-dev evidence.
+
 ## Call verdicts
 
 | Case | Observed result |

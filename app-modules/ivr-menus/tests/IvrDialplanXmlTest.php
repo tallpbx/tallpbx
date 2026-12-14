@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Models\Tenant;
 use App\Models\TenantDomain;
 use App\Services\DialplanContext;
+use App\Services\Xml\SofiaConfigXmlBuilder;
+use Illuminate\Support\Str;
 use Modules\Extensions\Models\Extension;
 use Modules\IvrMenus\Models\IvrMenu;
 use Modules\IvrMenus\Models\IvrMenuOption;
@@ -63,6 +65,88 @@ it('keeps a returning bridge in a single protected action and resolves each retr
             'field="${tallpbx_ivr_tenant}"', '<anti-action application="hangup" data="CALL_REJECTED"',
             'transfer_ringback=tone_stream://%(2000,4000,440,480)', 'effective_caller_id_name=IVR ${caller_id_name}',
         );
+});
+
+it('renders the prompt slots, retry limits, terminator and custom ringback', function (): void {
+    $tenant = Tenant::factory()->create();
+    $menu = IvrMenu::factory()->forTenant($tenant->id)->create([
+        'extension' => '2600',
+        'greeting' => 'silence_stream://250',
+        'greet_short' => 'silence_stream://150',
+        'invalid_sound' => 'silence_stream://300',
+        'exit_sound' => 'silence_stream://350',
+        'timeout' => 6,
+        'inter_digit_timeout' => 2,
+        'max_failures' => 2,
+        'max_timeouts' => 4,
+        'digit_length' => 1,
+        'ringback' => 'tone_stream://%(1000,4000,425)',
+        'cid_prefix' => 'IVR ',
+    ]);
+    $menu->options()->create(['digit' => '1', 'action' => 'exit']);
+
+    $context = app(DialplanContext::class)->internal((string) $tenant->id);
+    $xml = app(IvrMenuService::class)->generateDialplanXml($tenant->id, $context, '2600');
+    $configuration = app(SofiaConfigXmlBuilder::class)->buildIvrConfigurationXml($tenant->id, $menu->runtimeName());
+
+    expect($configuration)->toContain(
+        '<menu name="'.$menu->runtimeName().'"',
+        'greet-long="silence_stream://250"',
+        'greet-short="silence_stream://150"',
+        'invalid-sound="silence_stream://300"',
+        'max-failures="2"',
+        'max-timeouts="4"',
+        'timeout="6000"',
+        'inter-digit-timeout="2000"',
+        'digit-len="1"',
+        'exec-on-max-failures="transfer ivr_action_'.$menu->id.'_invalid',
+        'exec-on-max-timeouts="transfer ivr_action_'.$menu->id.'_timeout',
+    )->and($xml)->toContain(
+        'ivr_menu_terminator=D',
+        'ringback=tone_stream://%(1000,4000,425)',
+        'transfer_ringback=tone_stream://%(1000,4000,425)',
+        'effective_caller_id_name=IVR ${caller_id_name}',
+    )->and(ivrRuntimeApplications($xml, 'ivr_action_'.$menu->id.'_exit'))->toBe(['playback', 'hangup'])
+        ->and($xml)->toContain('application="playback" data="silence_stream://350"');
+
+    $menu->update(['ringback' => 'not-a-tone']);
+    expect(app(IvrMenuService::class)->generateDialplanXml($tenant->id, $context, '2600'))
+        ->not->toContain('ringback=not-a-tone');
+});
+
+it('keeps stale but configured option digits out of direct dial', function (): void {
+    $tenant = Tenant::factory()->create();
+    $realm = TenantDomain::factory()->sipRealm()->create(['tenant_id' => $tenant->id]);
+    $extensions = [];
+
+    foreach (['2001', '2002'] as $number) {
+        $extension = Extension::factory()->create([
+            'tenant_id' => $tenant->id, 'extension_number' => $number, 'enabled' => true,
+        ]);
+        SipAccount::factory()->domainUsername($number, $realm->id)->create([
+            'tenant_id' => $tenant->id, 'extension_id' => $extension->id,
+        ]);
+        $extensions[$number] = $extension;
+    }
+
+    $menu = IvrMenu::factory()->forTenant($tenant->id)->create([
+        'extension' => '2600', 'greeting' => 'silence_stream://250', 'direct_dial' => true,
+    ]);
+    $menu->options()->create([
+        'digit' => '2001', 'action' => 'extension', 'action_data' => (string) Str::uuid(), 'enabled' => true,
+    ]);
+    $menu->options()->create([
+        'digit' => '2002', 'action' => 'extension', 'action_data' => $extensions['2002']->id, 'enabled' => false,
+    ]);
+
+    $context = app(DialplanContext::class)->internal((string) $tenant->id);
+    $configuration = app(SofiaConfigXmlBuilder::class)->buildIvrConfigurationXml($tenant->id, $menu->runtimeName());
+    $dialplan = app(IvrMenuService::class)->generateDialplanXml($tenant->id, $context, '2600');
+
+    expect($configuration)->toContain('digits="2002"')
+        ->not->toContain('digits="2001"')
+        ->and($dialplan)->toContain('ivr_action_'.$menu->id.'_direct_2002')
+        ->not->toContain('ivr_action_'.$menu->id.'_direct_2001');
 });
 
 /** @return list<string> */

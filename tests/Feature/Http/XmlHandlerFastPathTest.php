@@ -11,6 +11,7 @@ use Illuminate\Translation\TranslationServiceProvider;
 use Illuminate\View\ViewServiceProvider;
 use Livewire\LivewireServiceProvider;
 use Modules\Extensions\Models\Extension;
+use Modules\IvrMenus\Models\IvrMenu;
 use Modules\RingGroups\Models\RingGroup;
 use Modules\RingGroups\Models\RingGroupExtension;
 use Modules\SipAccounts\Models\SipAccount;
@@ -108,6 +109,33 @@ it('returns byte-identical XML for a dialplan with a ring group contributor', fu
     $fast = XmlHandlerFastBootstrap::handle(Request::create($uri, 'GET'));
 
     expect($fast->getContent())->toBe($normal->getContent());
+});
+
+it('returns byte-identical XML for an ivr.conf lookup', function (): void {
+    [$tenant] = seedDirectoryTenant();
+
+    $menu = IvrMenu::factory()->forTenant($tenant->id)->create([
+        'name' => 'Fast parity IVR',
+        'greeting' => 'silence_stream://250',
+        'enabled' => true,
+    ]);
+    $menu->options()->create(['digit' => '1', 'action' => 'exit', 'enabled' => true]);
+
+    $uri = '/api/v1/xml-handler?'.http_build_query([
+        'section' => 'configuration',
+        'key_name' => 'name',
+        'key_value' => 'ivr.conf',
+        'Caller-Context' => 'tenant_'.$tenant->id.'_internal',
+        'Menu-Name' => $menu->runtimeName(),
+    ]);
+
+    $normal = $this->get($uri);
+    $normal->assertOk();
+
+    $fast = XmlHandlerFastBootstrap::handle(Request::create($uri, 'GET'));
+
+    expect($fast->getContent())->toBe($normal->getContent())
+        ->and($normal->getContent())->toContain('<menu name="'.$menu->runtimeName().'"');
 });
 
 it('serves the same XML when mounted at a different path', function (): void {
