@@ -2,7 +2,7 @@
 
 **Date** 2026-12-11
 
-**Status** Design decisions recorded for `6.0.0`. See the [Decision log](#decision-log).
+**Status** Design decisions recorded for `6.0.0`. See the [Decision log](#decision-log). Amended 2026-12-13: the guard naming rationale is recorded under [Guard naming](#guard-naming-panel), and the middleware, broadcasting, environment, and morph-map reconciliation is integrated below.
 
 ## Intent
 
@@ -21,7 +21,7 @@ Out of scope: registration policy, SSO and LDAP, the tenant model itself, and ho
 - Impersonation keeps both guards authenticated at once: the supervisor stays logged in on `admin` while `web` becomes the target ([`ImpersonationService`](../../app/Services/ImpersonationService.php#L101-L103)).
 - Middleware, the actor resolver, broadcasting, tests, and the audit services all branch on which guard answered ([`AuthPanelMiddleware`](../../app/Http/Middleware/AuthPanelMiddleware.php#L32-L90), [`PanelActor`](../../app/Support/PanelActor.php#L29-L50)).
 - Five foreign keys reference `admins`: `impersonation_logs.admin_id`, `admin_group.admin_id`, `security_audit_logs.admin_id`, `security_bans.unbanned_by_admin_id`, and `certificate_audit_logs.admin_id`.
-- Scale of the change: 136 PHP files reference `App\Models\Admin`, with 281 `Admin::` calls; 69 `Auth::guard('admin')` calls across 32 files; 91 admin-guard references including route middleware and Blade; 47 of 212 test files reference the model.
+- Scale of the change: 136 PHP files reference `App\Models\Admin`, with 281 `Admin::` calls; 69 `Auth::guard('admin')` calls across 32 files; 91 admin-guard references including route middleware and Blade; 47 of 212 test files reference the model. The change also touches 27 `Auth::guard('web')` call sites and 12 `auth()->guard('admin')` calls in the layout components, the `AUTH_GUARD` and `SESSION_COOKIE` environment keys, both guard lists in [`routes/channels.php`](../../routes/channels.php), and the middleware aliases in [`bootstrap/app.php`](../../bootstrap/app.php).
 
 ## Findings that motivate the change
 
@@ -38,7 +38,7 @@ One `users` table, one session guard, one group pivot.
 | --- | --- |
 | Table | `users` only; `admins` and `admin_group` become inert legacy tables |
 | Discriminator | `users.account_type` string(20), default `tenant`, indexed, cast to an enum |
-| Guard | One `panel` session guard using the `users` provider |
+| Guard | One `panel` session guard using the `users` provider (see [Guard naming](#guard-naming-panel)) |
 | Login | One `/panel/login`; generic failures, throttle, disabled-account rejection |
 | Groups | One `group_user` pivot for administrators and tenant users |
 | System vs tenant groups | `groups.tenant_id IS NULL` identifies system groups |
@@ -46,6 +46,18 @@ One `users` table, one session guard, one group pivot.
 | Actor | `PanelActor` is the single resolver of who is acting |
 
 SlingPBX `1.x` is a useful implementation reference — `models/user.go` (`AccountType`, `IsAdmin()`), `models/rbac.go` (one `group_user`), `tenancy/context.go` (fail-closed tenant resolution), `policies/panel.go` (`IsSystemAdmin`, `HasPermission`), and the `account_type` migration — but the shape is chosen for the reasons in [Discriminator decision](#discriminator-decision), not for parity.
+
+### Guard naming: `panel`
+
+The single session guard is named `panel`, not `web` and not `portal`. The name is part of the design because Laravel exposes it in session state and because every developer, test, and custom module reads it.
+
+- **Clarity.** In 5.x, `web` means *tenant user*, because the `admin` guard answered first for administrators. After the merge, a guard called `web` would silently mean "the only guard, administrators included", while 27 call sites and every custom module still read it as the tenant guard. `panel` names the context the guard protects — the panel session — rather than the transport.
+- **Consistency.** `panel` already names the surface and its actors: the `/panel` route prefix, `panel.*` route names, [`AuthPanelMiddleware`](../../app/Http/Middleware/AuthPanelMiddleware.php), [`PanelActor`](../../app/Support/PanelActor.php), [`PanelLoginService`](../../app/Services/PanelLoginService.php), and `EnforcePanelLivewireActionPermissions`. The guard joins that vocabulary instead of adding a fifth name for the same concept.
+- **Disambiguation.** `portal` is already a load-bearing term for the tenant-facing product: the tenant module's manifest declares *Tenant Portal* ("Tenant-facing portal shell") in [`module.json`](../../app-modules/tenant/module.json), [`MenuService`](../../app/Services/MenuService.php) distinguishes admin and portal layouts, and [`ImpersonationException::notPortalUser()`](../../app/Exceptions/ImpersonationException.php) plus the panel tests use "portal" for the tenant side. Naming the unified guard `portal` would make the term mean both "every panel session" and "the tenant side" — the exact ambiguity this design removes. The guard is also separate from the `web` middleware group, which keeps its name and has nothing to do with the guard.
+- **Cutover.** Laravel derives the session login key (`login_{guard}_{sha1}`) and the remember-me cookie name (`remember_{guard}_{sha1}`) from the guard name. The rename therefore invalidates every 5.x session and remember-me cookie structurally, without rotating `APP_KEY` (which would invalidate encrypted FreeSWITCH credentials). This is the mechanism D6 relies on.
+- The choice is not parity-driven. SlingPBX uses a single guard, but its name and framework differ, so parity neither requires nor supplies this name.
+
+The operational consequences are recorded in [Forced re-authentication](#forced-re-authentication) and [Compatibility and rule reconciliation](#compatibility-and-rule-reconciliation).
 
 ### Related security patch (D5)
 
@@ -108,6 +120,7 @@ A is reopened if a concrete requirement appears for one login that is both a sys
 ## Actor resolution and impersonation
 
 - `PanelActor::resolve(): ?User` is the sole resolver for authorization, including Livewire, policies, and private channels. For an ordinary session it returns the enabled authenticated user. During impersonation it returns the enabled tenant target only while the authenticated principal matches the stored target ID and the original supervisor still exists, is enabled, is an administrator, and holds `admin.impersonate`. Invalid impersonation state resolves to `null` for ordinary requests, with no fallback to a supervisor identity.
+- Private channel authorization follows the same guard. Both definitions in [`routes/channels.php`](../../routes/channels.php) currently pass `['guards' => ['web', 'admin']]`; they must pass `['guards' => ['panel']]`, or omit the option and rely on the default guard. Update the `security.alerts` comment, which documents the web-guard-first behaviour, and verify that an impersonated session authorizes the tenant telephony channel through the target account while a real administrator still reaches the global channel.
 - `isAdmin()` requires an effective administrator actor. During impersonation, authorization and tenant scoping use the target account.
 - Start requires an authorized administrator outside an impersonation session and an enabled tenant target with at least one enabled tenant membership. If the target is ineligible, reject the request before changing the administrator session and tell the administrator why impersonation could not start. Start selects the target's first enabled tenant and binds the target ID, supervisor's unified user ID, start time, and identity snapshots in server-side session state under a new versioned key.
 - Start and stop replace the guard principal, regenerate the session ID and CSRF token, clear the shared remember-me cookie and any queued replacement, and sign in the replacement principal without remember-me. Clear the prior tenant selection on both transitions.
@@ -142,7 +155,7 @@ Make both legacy impersonation references nullable and retain their constraints.
 1. Use a dedicated 5.x-to-6.0 cutover and acquire an exclusive upgrade lock before quiescing the application. Quiesce panel traffic and stop producers of affected work, including scheduled jobs. Let queued and in-flight work that carries legacy identity references or depends on the old schema finish on 5.x before taking the backup. If such work cannot finish, abort before migration. This includes backup restore operations and retries because the restore runner resolves a persisted legacy administrator ID. Preserve completed requester snapshots as historical records. Stop workers before migration and resume them only after cutover validation. Verify a restorable pre-upgrade backup and check for duplicate emails under the destination table's uniqueness rules before changing the database. Abort with the conflicting addresses for operator resolution. The normal Git updater must direct operators to this cutover before switching a 5.x installation to 6.0.
 2. Add `users.account_type` and its index. Create a durable mapping keyed by old administrator ID with a unique unified user ID. Copy administrator rows with new database-assigned IDs, preserving password hashes, profile data, timestamps and enabled state. Leave `email_verified_at` null for copied administrators because 5.x recorded no verification for them. Commit each account copy and its mapping together. Preserve existing tenant user IDs and use the recorded map on retry.
 3. Copy administrator group memberships to `group_user` idempotently, preserving assignments and pivot timestamps. Add and backfill the new administrator references using the mapping. Copy impersonation target IDs unchanged into `target_user_id`. Preserve existing snapshots and leave missing historical snapshots null. Verify both copies before clearing the legacy impersonation references. On retry, treat rows with cleared legacy references as already migrated. Keep null audit actors null and stop on an unmappable non-null actor.
-4. For each administrator notification with type `App\Models\Admin` or `admin`, update **both** `notifiable_type` to `user` and `notifiable_id` to the mapped user ID in the same database update. Select rows by their legacy type so retries never remap converted notifications. Preserve tenant notifications and stop on an administrator notification whose owner is unmappable.
+4. For each administrator notification with type `App\Models\Admin` or `admin`, update **both** `notifiable_type` to `user` and `notifiable_id` to the mapped user ID in the same database update. Select rows by their legacy type so retries never remap converted notifications. Preserve tenant notifications and stop on an administrator notification whose owner is unmappable. The conversion target `'user'` is already defined in [`AppServiceProvider`](../../app/Providers/AppServiceProvider.php)'s enforced morph map; remove the legacy `'admin' => Admin::class` entry in the same release. Leaving it would resolve any missed row to a removed class, so verify after conversion that no `notifiable_type = 'admin'` rows remain.
 5. Verify the copied accounts, groups, and notification owners against the legacy data and mapping while writes are still quiesced. Confirm actor-reference backfill checks passed before legacy impersonation references were cleared, and verify that no impersonation rows still use the legacy columns. Verify the session cutover and exercise sign-in and tenant scoping before reopening affected traffic and resuming writers. Retain the mapping for later module reconciliation and recovery evidence.
 
 Record completion per stage. MariaDB commits schema changes independently of the surrounding data transaction. On retry, verify the actual schema and constraints before applying each pending change, including when a change committed just before its checkpoint was recorded. Resume with the same mapping and repeatable writes. Keep traffic quiesced until validation succeeds.
@@ -153,7 +166,13 @@ Run the actor-reference upgrade for existing Security and Certificates tables ev
 
 ### Forced re-authentication
 
-Before reopening panel traffic, configure only the `panel` session guard and switch Laravel to a new session cookie name. Laravel uses the guard name in both its session login key and its remember-me cookie name. Use only the versioned impersonation session key and initialize tenant selection after sign-in. Existing session records may expire normally. Every panel account signs in again, and in-flight 5.x impersonation ends at cutover.
+Before reopening panel traffic, configure only the `panel` session guard and switch Laravel to a new session cookie name through `SESSION_COOKIE`. Laravel uses the guard name in both its session login key and its remember-me cookie name, so the rename described in [Guard naming](#guard-naming-panel) is the primary cutover mechanism; the new `SESSION_COOKIE` value is defence in depth and discards the old session cookie outright.
+
+Change the `env('AUTH_GUARD', ...)` fallback in [`config/auth.php`](../../config/auth.php) to `panel` and remove the `AUTH_GUARD` override from the environment, or set it to `panel`. A surviving `AUTH_GUARD=web` — or an unset key with the old `web` fallback — resolves to a guard that no longer exists and fails the first `auth()` call. Update the `AUTH_GUARD` and `SESSION_COOKIE` entries in [`docs/env-reference.md`](../env-reference.md). `.env.example` does not define `SESSION_COOKIE` today, so add it if the new value must be explicit rather than derived from `APP_NAME`. The installer writes neither key, so update the deployment templates rather than expecting an installer change.
+
+Clear every account's `remember_token` during cutover. The renamed cookie already makes old tokens unreachable; clearing them removes the replay surface entirely.
+
+Use only the versioned impersonation session key and initialize tenant selection after sign-in. Existing session records may expire normally. Every panel account signs in again, and in-flight 5.x impersonation ends at cutover.
 
 ### Rollback
 
@@ -185,7 +204,10 @@ Peer practice is split. FreePBX and FusionPBX keep one user record and grant adm
 ## Compatibility and rule reconciliation
 
 - **D1 is recorded: clean break in `6.0.0`.** `App\Models\Admin` is removed with no compatibility shim. A `custom-modules/` package that type-hints or queries it must migrate; the release notes list this as a breaking change.
-- The `admin.can` middleware alias is retained. It already means "panel permission", and renaming it would break every module route and every custom module.
+- The `admin.can` middleware alias is retained. It already means "panel permission", and renaming it would break every module route and every custom module. Register `panel.can` as an additional alias for [`AdminAuthorize`](../../app/Http/Middleware/AdminAuthorize.php) in `6.0.0`, document it as the preferred name for new code, and keep `admin.can` as a deprecated alias for the rest of the 6.x series.
+- The guard-specific `admin` alias ([`AdminMiddleware`](../../app/Http/Middleware/AdminMiddleware.php), unused) and `admin.guest` alias ([`RedirectIfAdmin`](../../app/Http/Middleware/RedirectIfAdmin.php), which checks both guards) are removed with the guards they serve. `RedirectIfAdmin` becomes obsolete because the single panel guard answers `check()` directly.
+- The custom `auth.panel` alias ([`AuthPanelMiddleware`](../../app/Http/Middleware/AuthPanelMiddleware.php)) is retained, because renaming it would break every module route and custom module for the same reason as `admin.can`. With a guard named `panel`, the framework's `auth:panel` middleware also becomes valid and resolves a different class (`Authenticate`) with different behaviour. Route files must use `auth.panel` only, and an architecture test must assert that `auth:panel` never appears in a route file, so a one-character typo cannot silently bypass impersonation and tenant resolution.
+- `AUTH_GUARD` is removed from the environment or set to `panel`, and `SESSION_COOKIE` changes for the cutover. See [Forced re-authentication](#forced-re-authentication).
 - `/panel/login/tenant` remains as a redirect to `/panel/login` for one release.
 - The admin password broker is removed; the tenant reset flow remains. Extending reset to administrator accounts is a separate decision.
 - [`.agents/skills/tallpbx-custom/SKILL.md`](../../.agents/skills/tallpbx-custom/SKILL.md#L865) currently says "Preserve the separate `admin` and `web` guards. Do not merge them into a single model or guard." That guidance, the Auth & Tenancy section above it, and the `AGENTS.md` references must be rewritten in the same change, or future agents will treat this design as a regression.
@@ -196,6 +218,7 @@ Peer practice is split. FreePBX and FusionPBX keep one user record and grant adm
 - **Migration tests:** use overlapping legacy administrator and tenant IDs. Verify duplicate-email preflight leaves the database untouched, copied accounts keep their credentials and groups, all actor references point to the correct unified IDs, and nullable audit actors stay null. Verify notifications using either legacy type resolve to the mapped administrator and existing tenant notifications retain their owner. Verify that deleting either impersonation participant clears only its unified reference and keeps the row and snapshots, including for logs migrated from 5.x.
 - **MariaDB upgrade rehearsal:** run with the production migration guard enabled. Inject interruptions after schema creation, after committing account copies and mappings, and during reference backfill. Resume each attempt and verify stable IDs, correct ownership and no duplicated accounts or group memberships. Rehearse restoring the pre-upgrade backup and matching 5.x code. Cover fresh install, disabled modules with existing tables, and modules first installed or enabled after cutover. Verify unresolved legacy queued work blocks cutover before database writes and completed restore requester snapshots remain readable.
 - **Authentication matrix:** cover administrator and tenant login, generic failures, throttling, disabled accounts, and secret-free shared props. Replay legacy sessions and remember-me cookies from administrators, tenants, and in-flight impersonations. None may authenticate to 6.0 or restore a supervisor through stop.
+- **Guard and alias cutover:** verify `AUTH_GUARD` is absent or `panel`, `auth()->check()` resolves the `panel` guard, and a 5.x `remember_web_*` cookie is rejected. Verify `panel.can` and `admin.can` both resolve to `AdminAuthorize`, while `admin` and `admin.guest` no longer resolve. Verify every panel route uses `auth.panel` and no route file contains `auth:panel`. Verify both private channels authorize for a real administrator, a tenant user, and an impersonated tenant, and deny a cross-tenant tenant user. Assert the morph map has no `admin` alias and no `notifiable_type = 'admin'` rows remain.
 - **Account management and permissions:** reject writes to `account_type` through registration, profile changes, CRUD, and forged Livewire requests. Reject attempts to edit passwords, change groups, assign tenancy or tenant ownership, or delete through workflows for the other account type. Verify Super Administrator safeguards, the `admin.*` denial for tenant accounts with system groups, and tenant-only lookup for both password-reset stages.
 - **Impersonation:** cover session and CSRF rotation, clearing a pre-existing remember-me cookie, target ID mismatch, supervisor permission revocation, and target or supervisor disablement and deletion. Verify start rejects ineligible targets without changing the session. Verify stop recovery and its audit row when an account is deleted, logout without restoration, tenant scoping on list, edit, and media paths, and supervisor audit attribution. D5 runs its own regression cases on 5.x before the merge.
 - **Regression:** targeted suites per phase, then the full Pest suite with `--parallel`, then the browser smoke suite once before the release commit.
@@ -215,6 +238,7 @@ Peer practice is split. FreePBX and FusionPBX keep one user record and grant adm
 | D8 | Start eligibility (I4) | **Require an enabled tenant target with an enabled tenant membership.** | The new session must have a valid tenant context at start. |
 | D9 | Fresh installs (I6) | **Create empty legacy tables through the existing baseline.** | Fresh installs and upgrades run the same additive migrations. |
 | D10 | Email verification (I7) | **Leave copied administrators’ `email_verified_at` null.** | 5.x recorded no verification for administrator email addresses. |
+| D11 | Guard name | **`panel`, not `web` or `portal`.** | `web` was the tenant guard; `portal` is the established name for the tenant-facing product; `panel` matches the route prefix, middleware, and actor vocabulary. The rename also changes the session key and remember-me cookie, which is the D6 cutover boundary. See [Guard naming](#guard-naming-panel). |
 
 ### Confirmed implementation defaults
 
