@@ -197,7 +197,7 @@ The focused routing and cache suite passed 262 tests. The XML hot-path smoke sui
 
 - [x] Explain prompt reuse, dialable extensions, and the handling of upgraded menus and legacy aliases. Record `tpbx migrate` and any required operator mapping for previously raw IVR or named runtime destinations. Document in the parity row and changelog that a public IVR option can place a billable outbound call subject to the tenant's configured outbound rules. Base the parity row on live results and state the supported return behaviors precisely.
 - [x] Run the focused verification gate on the completed implementation: `tpbx optimize:clear`, `./vendor/bin/pint --dirty`, the focused Pest files, `tpbx route:list --name=ivr-menus`, and `tpbx app:test --smoke`.
-- [x] Run the full parallel suite once on the verification tree and record the result before tagging. The tree passed 3,763 tests with 25,948 assertions, two notices, one skip, and zero failures (506.97s, four processes). The tested commit SHA is recorded in the release checklist in the verification-record commit.
+- [x] Run the full parallel suite once on the verification tree and record the result before tagging. The tree passed 3,763 tests with 25,948 assertions, two notices, one skip, and zero failures (506.97s, four processes). The tested commit is `59ae851`; the full record is in the release checklist.
 
 ```bash
 tpbx optimize:clear
@@ -216,7 +216,7 @@ tpbx test --compact --parallel
 
 The single full parallel run used `2710892` with the new panel route authorization test. It recorded 3,751 passes, eight failures, and one skip. The follow-up fixes addressed all eight failed checks. The focused run on `f1e2ad4` with the route test passed 337 tests, including those checks. The XML hot-path smoke run passed 271 tests. All three panel routes passed their HTTP authorization checks, and the Task 7 live verdicts were rechecked. The expanded focused suite passed: 26 module tests / 187 assertions, 27 Livewire / 194, 3 XML fixture / 43, 2 observer / 8, 2 `PbxXmlValidationTest` / 17, 1 `DialplanDestinationIntegrationTest` / 11, 8 fast-path / 19, and 7 Octane parity / 39. The `tests/Browser/IvrMenusEditorBrowserTest.php` journey passed with 1 test / 23 assertions.
 
-The release gate is green on the verification tree: 3,763 passed, 25,948 assertions, two notices, one skip, zero failures (506.97s, four processes). Do not tag `v5.5.0` until the tested commit SHA is recorded in the release checklist and the live build-provenance gap is either re-run on `1.11.5-release` or explicitly accepted.
+The release gate is green on the verification tree: 3,763 passed, 25,948 assertions, two notices, one skip, zero failures (506.97s, four processes). The tested commit is `59ae851`. The remaining release decision is the live build-provenance gap: re-run the matrix on `1.11.5-release` or explicitly accept the `1.11.4-dev` evidence before tagging.
 
 ## Open verification gaps
 

@@ -89,3 +89,37 @@ Verification is local. The appliance run above is the release evidence; the CI
 workflow is optional parity checking. Attach this checklist (or its filled
 values) to the release record so the tested SHA, environment, and results stay
 traceable.
+
+## Completed verification record — v5.5.0
+
+Recorded 2026-12-13. The v5.5.0 changelog and release notes were prepared on
+2026-12-12; the release is not tagged.
+
+| Item | Value |
+| --- | --- |
+| Tested code tree | `59ae851a94f083f38bd0e891c20bce5e65b54c93` |
+| Series branch | `5.x` |
+| Working tree at tested SHA | clean (`git status --porcelain` empty) |
+| PHP | 8.5.12 |
+| MariaDB | 11.8.9 |
+| Redis | 8.0.2 |
+| FreeSWITCH | 1.11.4-dev (`b791f28d01`) |
+| `tpbx optimize:clear` | passed |
+| `./vendor/bin/pint --dirty --test` | passed |
+| `tpbx test --compact --parallel` | 3,763 passed; 25,948 assertions; 2 notices; 1 skipped; 0 failed; 506.97s; 4 processes |
+| `tests/Browser/IvrMenusEditorBrowserTest.php` | 1 passed; 23 assertions |
+| Focused IVR suites | module 26/187; Livewire 27/194; XML fixture 3/43; observer 2/8; XML validation 2/17; destination integration 1/11; fast path 8/19; Octane parity 7/39 |
+
+Notes:
+
+- This verification record is a docs-only commit that follows the tested code
+tree; the code is unchanged. If the release is tagged, tag this record commit
+or `59ae851` so the code and the record travel together.
+- No tag has been created. The live matrix currently certifies FreeSWITCH
+`1.11.4-dev`; Task 0 captured the request shape on `1.11.5-release`. Re-run the
+matrix on `1.11.5-release` or explicitly accept the `1.11.4-dev` evidence before
+tagging.
+- The live matrix lacks a returning-playback row and a multi-attempt retry
+counter case; both are covered at the XML level.
+- `tests/Browser` was run only for the new IVR journey, not the full browser
+suite; this change does not overhaul navigation.
